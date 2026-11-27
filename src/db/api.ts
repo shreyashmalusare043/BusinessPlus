@@ -1894,6 +1894,31 @@ export async function getMyChallans(): Promise<DeliveryChallan[]> {
   return Array.isArray(data) ? data : [];
 }
 
+export async function getMyChallansWithItemsByParty(partyName: string): Promise<DeliveryChallanWithItems[]> {
+  const { data: challans, error: challansError } = await supabase
+    .from('delivery_challans')
+    .select('*')
+    .eq('party_name', partyName)
+    .order('challan_date', { ascending: false });
+
+  if (challansError) throw challansError;
+  if (!challans?.length) return [];
+
+  const challanIds = challans.map((challan) => challan.id);
+  const { data: items, error: itemsError } = await supabase
+    .from('delivery_challan_items')
+    .select('*')
+    .in('challan_id', challanIds)
+    .order('created_at', { ascending: true });
+
+  if (itemsError) throw itemsError;
+
+  return challans.map((challan) => ({
+    ...challan,
+    challan_items: Array.isArray(items) ? items.filter((item) => item.challan_id === challan.id) : [],
+  }));
+}
+
 export async function getChallanById(challanId: string): Promise<DeliveryChallanWithItems> {
   const { data: challan, error: challanError } = await supabase
     .from('delivery_challans')

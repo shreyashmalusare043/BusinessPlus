@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
@@ -15,15 +15,18 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
-import { createBill, createOutwardForBill, getAvailableInwardItems, getAvailableMaterialInventory, updateBill, getMyCustomers, createCustomer, checkSubscriptionStatus, getBillById, getMyCompany } from '@/db/api';
+import { createBill, createOutwardForBill, getAvailableInwardItems, updateBill, getMyCustomers, createCustomer, checkSubscriptionStatus, getBillById, getMyCompany, getMyChallansWithItemsByParty } from '@/db/api';
 import { supabase } from '@/db/supabase';
 import { ChevronDown, Loader2, Plus, Trash2, UserPlus, Crown } from 'lucide-react';
-import type { Bill, BillForm, BillItemForm, Customer, BillWithItems, AvailableInwardItem, MaterialInventoryMovement } from '@/types';
+import { useAuth } from '@/contexts/AuthContext';
+import { deleteBillDraft, getBillDraft, saveBillDraft } from '@/lib/billDrafts';
+import type { Bill, BillForm, BillItemForm, Customer, BillWithItems, AvailableInwardItem, DeliveryChallanWithItems } from '@/types';
 import { createBillPdfBase64 } from '@/lib/paymentEmail';
 
 const BILL_ITEM_UNITS = ['Nos', 'Ltr', 'Kg', 'MT'];
 
 export default function CreateBillPage() {
+  const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -35,12 +38,18 @@ export default function CreateBillPage() {
   const [pageLoading, setPageLoading] = useState(false);
   const [availableInventory, setAvailableInventory] = useState<AvailableInwardItem[]>([]);
   const [selectedInventory, setSelectedInventory] = useState<Record<number, AvailableInwardItem>>({});
-  const [availableJobOrders, setAvailableJobOrders] = useState<MaterialInventoryMovement[]>([]);
-  const [selectedJobOrders, setSelectedJobOrders] = useState<Record<number, string>>({});
+  const [availableChallans, setAvailableChallans] = useState<DeliveryChallanWithItems[]>([]);
+  const [selectedChallan, setSelectedChallan] = useState<DeliveryChallanWithItems | null>(null);
+  const [selectedChallanItems, setSelectedChallanItems] = useState<string[]>([]);
+  const [addedChallanItems, setAddedChallanItems] = useState<string[]>([]);
   const [outwardMeta, setOutwardMeta] = useState<Record<number, { status: 'pending' | 'in_process' | 'rejected'; remark: string }>>({});
   const [openUnitIndex, setOpenUnitIndex] = useState<number | null>(null);
   const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
+  const { id, draftId } = useParams<{ id: string; draftId: string }>();
+  const draftIdRef = useRef<string | null>(draftId || null);
+  const restoringDraft = useRef(false);
+  const restoredDraftId = useRef<string | null>(null);
+  const draftSaveErrorShown = useRef(false);
 
   const form = useForm<BillForm>({
     defaultValues: {
@@ -93,6 +102,82 @@ export default function CreateBillPage() {
       loadBill(id);
     }
   }, [id]);
+
+  useEffect(() => {
+    if (!draftId || !user?.id || restoredDraftId.current === draftId) return;
+
+    try {
+      const draft = getBillDraft(user.id, draftId);
+      if (!draft) {
+        toast.error('Bill draft not found');
+        navigate('/bills/drafts', { replace: true });
+        return;
+      }
+
+      restoringDraft.current = true;
+      draftIdRef.current = draft.id;
+      form.reset(draft.data);
+      restoredDraftId.current = draft.id;
+      restoringDraft.current = false;
+    } catch (error) {
+      restoringDraft.current = false;
+      console.error('Failed to restore bill draft:', error);
+      toast.error('Could not open the saved bill draft');
+      navigate('/bills/drafts', { replace: true });
+    }
+  }, [draftId, form, navigate, user?.id]);
+
+  useEffect(() => {
+    if (isEdit || !user?.id) return;
+    const subscription = form.watch(() => {
+      if (restoringDraft.current) return;
+      try {
+        const draft = saveBillDraft(user.id, form.getValues(), draftIdRef.current);
+        draftIdRef.current = draft.id;
+        draftSaveErrorShown.current = false;
+      } catch (error) {
+        console.error('Failed to save bill draft:', error);
+        if (!draftSaveErrorShown.current) {
+          toast.error('Could not save this bill as a draft');
+          draftSaveErrorShown.current = true;
+        }
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, [form, isEdit, user?.id]);
+
+  useEffect(() => {
+    if (!draftId || !customers.length) return;
+    const customer = customers.find((item) => item.company_name === form.getValues('customer_name'));
+    if (!customer) return;
+
+    setSelectedCustomerId(customer.id);
+    getMyChallansWithItemsByParty(customer.company_name)
+      .then((challans) => {
+        setAvailableChallans(challans);
+        const selected = challans.find((challan) => challan.challan_no === form.getValues('delivery_challan_no'));
+        if (!selected) return;
+        setSelectedChallan(selected);
+        const billItems = form.getValues('items');
+        const usedItemIds = new Set<string>();
+        billItems.forEach((billItem) => {
+          const matchingItem = selected.challan_items.find((challanItem) =>
+            !usedItemIds.has(challanItem.id)
+            && challanItem.item_name === billItem.item_name
+            && (challanItem.hsn_code || '') === billItem.hsn_code
+            && Number(challanItem.quantity) === Number(billItem.quantity)
+            && (challanItem.unit || 'Nos') === billItem.unit,
+          );
+          if (matchingItem) usedItemIds.add(matchingItem.id);
+        });
+        setAddedChallanItems([...usedItemIds]);
+      })
+      .catch((error) => {
+        console.error('Failed to reload delivery challans for draft:', error);
+        toast.error('Could not reload delivery challans for this draft');
+      });
+  }, [customers, draftId, form]);
 
   const loadBill = async (billId: string) => {
     setPageLoading(true);
@@ -172,9 +257,18 @@ export default function CreateBillPage() {
       getAvailableInwardItems(customer.company_name)
         .then(setAvailableInventory)
         .catch(() => setAvailableInventory([]));
-      getAvailableMaterialInventory(customer.company_name)
-        .then((movements) => setAvailableJobOrders(movements.filter((movement) => movement.purchase_order_number || movement.order_number || movement.order_id)))
-        .catch(() => setAvailableJobOrders([]));
+      setSelectedChallan(null);
+      setSelectedChallanItems([]);
+      setAddedChallanItems([]);
+      setAvailableChallans([]);
+      form.setValue('delivery_challan_no', '');
+      form.setValue('delivery_challan_date', '');
+      getMyChallansWithItemsByParty(customer.company_name)
+        .then(setAvailableChallans)
+        .catch((error) => {
+          console.error('Failed to load customer delivery challans:', error);
+          toast.error('Failed to load delivery challans for this customer');
+        });
     }
   };
 
@@ -187,22 +281,6 @@ export default function CreateBillPage() {
     form.setValue(`items.${index}.quantity`, Number(inventory.available_qty));
     form.setValue(`items.${index}.unit`, inventory.material_unit);
     form.setValue(`items.${index}.unit_price`, Number(inventory.material_rate));
-  };
-
-  const handleJobOrderSelect = (index: number, movementId: string) => {
-    const movement = availableJobOrders.find((item) => item.id === movementId);
-    if (!movement) return;
-    const purchaseOrderNumber = movement.purchase_order_number || movement.order_number || movement.order_id || '';
-    setSelectedJobOrders((current) => ({ ...current, [index]: movementId }));
-    if (purchaseOrderNumber) {
-      setShowPoNumber(true);
-      form.setValue('po_number', purchaseOrderNumber);
-    }
-    form.setValue(`items.${index}.hsn_code`, movement.hsn_code || '');
-    form.setValue(`items.${index}.item_name`, movement.item_name);
-    form.setValue(`items.${index}.quantity`, Number(movement.quantity));
-    form.setValue(`items.${index}.unit`, movement.unit || 'Nos');
-    form.setValue(`items.${index}.unit_price`, Number(movement.unit_price || 0));
   };
 
   const updateOutwardMeta = (index: number, field: 'status' | 'remark', value: string) => {
@@ -225,10 +303,48 @@ export default function CreateBillPage() {
     }
   };
 
-  const { fields, append, remove } = useFieldArray({
+  const { fields, append, remove, replace } = useFieldArray({
     control: form.control,
     name: 'items',
   });
+
+  const handleDeliveryChallanSelect = (challanId: string) => {
+    const challan = availableChallans.find((candidate) => candidate.id === challanId);
+    if (!challan) return;
+    setSelectedChallan(challan);
+    setSelectedChallanItems([]);
+    setAddedChallanItems([]);
+    form.setValue('delivery_challan_no', challan.challan_no);
+    form.setValue('delivery_challan_date', challan.challan_date);
+  };
+
+  const handleAddChallanItems = () => {
+    if (!selectedChallan || selectedChallanItems.length === 0) {
+      toast.error('Select at least one delivery challan item');
+      return;
+    }
+
+    const gstType = form.getValues('gst_type');
+    const selectedItems = selectedChallan.challan_items
+      .filter((item) => selectedChallanItems.includes(item.id))
+      .map<BillItemForm>((item) => ({
+        item_name: item.item_name,
+        hsn_code: item.hsn_code || '',
+        quantity: Number(item.quantity),
+        unit: item.unit || 'Nos',
+        unit_price: 0,
+        cgst_rate: gstType === 'cgst_sgst' ? 9 : 0,
+        sgst_rate: gstType === 'cgst_sgst' ? 9 : 0,
+        igst_rate: gstType === 'igst' ? 18 : 0,
+      }));
+
+    const currentItems = form.getValues('items');
+    const itemsToKeep = currentItems.filter((item) => item.item_name.trim());
+    replace([...itemsToKeep, ...selectedItems]);
+    setAddedChallanItems((current) => [...current, ...selectedChallanItems]);
+    setSelectedChallanItems([]);
+    toast.success(`${selectedItems.length} item(s) added from ${selectedChallan.challan_no}`);
+  };
 
   const calculateLineTotal = (item: BillItemForm) => {
     const gstType = form.watch('gst_type');
@@ -324,6 +440,10 @@ export default function CreateBillPage() {
       } else {
         const bill = await createBill(data);
         await saveInventoryOutward(data, bill);
+        if (draftIdRef.current && user?.id) {
+          deleteBillDraft(user.id, draftIdRef.current);
+          draftIdRef.current = null;
+        }
         if (data.payment_reminder === 'now') {
           try {
             await sendPaymentReminderEmail(bill);
@@ -341,6 +461,20 @@ export default function CreateBillPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCancel = () => {
+    if (draftIdRef.current && user?.id && !isEdit) {
+      try {
+        deleteBillDraft(user.id, draftIdRef.current);
+        draftIdRef.current = null;
+      } catch (error) {
+        console.error('Failed to discard bill draft:', error);
+        toast.error('Could not discard the bill draft');
+        return;
+      }
+    }
+    navigate('/bills');
   };
 
   const saveInventoryOutward = async (data: BillForm, bill: Bill) => {
@@ -413,6 +547,10 @@ export default function CreateBillPage() {
     }
   };
 
+  const visibleChallanItems = selectedChallan?.challan_items.filter(
+    (item) => !addedChallanItems.includes(item.id),
+  ) || [];
+
   return (
     <div className="space-y-6 px-4 md:px-0">
       {pageLoading ? (
@@ -422,8 +560,8 @@ export default function CreateBillPage() {
       ) : (
         <>
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <h1 className="text-2xl md:text-3xl font-bold">{isEdit ? 'Edit Bill' : 'Create Bill'}</h1>
-            <Button variant="outline" onClick={() => navigate('/bills')} className="w-full sm:w-auto">
+            <h1 className="text-2xl md:text-3xl font-bold">{isEdit ? 'Edit Bill' : draftId ? 'Resume Bill Draft' : 'Create Bill'}</h1>
+            <Button variant="outline" onClick={handleCancel} className="w-full sm:w-auto">
               Cancel
             </Button>
           </div>
@@ -637,9 +775,43 @@ export default function CreateBillPage() {
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>Delivery Challan No.</FormLabel>
-                      <FormControl>
-                        <Input {...field} value={field.value || ''} placeholder="Enter delivery challan number" />
-                      </FormControl>
+                      <Select
+                        value={selectedChallan?.id || ''}
+                        onValueChange={handleDeliveryChallanSelect}
+                        disabled={!selectedCustomerId || availableChallans.length === 0}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder={
+                              !selectedCustomerId
+                                ? 'Select a customer first'
+                                : availableChallans.length === 0
+                                  ? 'No challans for this customer'
+                                  : 'Select delivery challan'
+                            } />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {availableChallans.map((challan) => (
+                            <SelectItem key={challan.id} value={challan.id}>
+                              {challan.challan_no} - {new Date(challan.challan_date).toLocaleDateString('en-IN')}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {availableChallans.length === 0 && (
+                        <FormControl>
+                          <Input
+                            {...field}
+                            value={field.value || ''}
+                            placeholder="Or enter delivery challan number"
+                            onChange={(event) => {
+                              field.onChange(event);
+                              setSelectedChallan(null);
+                            }}
+                          />
+                        </FormControl>
+                      )}
                       <FormMessage />
                     </FormItem>
                   )}
@@ -658,6 +830,53 @@ export default function CreateBillPage() {
                   )}
                 />
               </div>
+
+              {selectedChallan && (
+                <div className="space-y-3 rounded-md border p-4">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <p className="font-medium">Items from {selectedChallan.challan_no}</p>
+                      <p className="text-sm text-muted-foreground">Select the products to add as bill rows. Enter each item price manually.</p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={handleAddChallanItems}
+                      disabled={selectedChallanItems.length === 0}
+                    >
+                      Add Selected Items ({selectedChallanItems.length})
+                    </Button>
+                  </div>
+                  {selectedChallan.challan_items.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">This delivery challan has no products.</p>
+                  ) : visibleChallanItems.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">All products from this delivery challan have been added.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {visibleChallanItems.map((item) => (
+                        <label key={item.id} className="flex cursor-pointer items-start gap-3 rounded-md border p-3">
+                          <Checkbox
+                            checked={selectedChallanItems.includes(item.id)}
+                            onCheckedChange={(checked) => {
+                              setSelectedChallanItems((current) => checked
+                                ? [...current, item.id]
+                                : current.filter((itemId) => itemId !== item.id));
+                            }}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-medium">{item.item_name}</span>
+                            <span className="text-sm text-muted-foreground">
+                              Qty: {Number(item.quantity)} {item.unit}
+                              {item.hsn_code ? ` · HSN: ${item.hsn_code}` : ''}
+                              {item.description ? ` · ${item.description}` : ''}
+                            </span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <FormField
                 control={form.control}
@@ -934,25 +1153,6 @@ export default function CreateBillPage() {
                                   </FormItem>
                                 )}
                               />
-                              {availableJobOrders.length > 0 && (
-                                <Select value={selectedJobOrders[index] || ''} onValueChange={(value) => handleJobOrderSelect(index, value)}>
-                                  <SelectTrigger className="w-40 shrink-0" aria-label="Select job order">
-                                    <SelectValue placeholder="Job Order" />
-                                  </SelectTrigger>
-                                  <SelectContent className="w-[360px] max-w-[calc(100vw-2rem)]">
-                                    {availableJobOrders.map((movement) => (
-                                      <SelectItem
-                                        key={movement.id}
-                                        value={movement.id}
-                                        className="max-w-[340px] truncate pr-8"
-                                        title={`${movement.purchase_order_number || movement.order_number || movement.order_id} - ${movement.item_name} (${Number(movement.quantity)} ${movement.unit})`}
-                                      >
-                                        {(movement.purchase_order_number || movement.order_number || movement.order_id)} - {movement.item_name} ({Number(movement.quantity)} {movement.unit})
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              )}
                             </div>
                           </TableCell>
                           <TableCell>
@@ -1248,7 +1448,7 @@ export default function CreateBillPage() {
           </Card>
 
           <div className="flex flex-col sm:flex-row justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => navigate('/bills')} className="w-full sm:w-auto">
+            <Button type="button" variant="outline" onClick={handleCancel} className="w-full sm:w-auto">
               Cancel
             </Button>
             <Button type="submit" disabled={loading} className="w-full sm:w-auto">

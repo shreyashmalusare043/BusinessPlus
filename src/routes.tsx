@@ -39,6 +39,8 @@ import RefundPolicyPage from './pages/RefundPolicyPage';
 import DataSecurityPolicyPage from './pages/DataSecurityPolicyPage';
 import ThemeEditorPage from './pages/ThemeEditorPage';
 import CashMemoPage from './pages/CashMemoPage';
+import LedgerPage from './pages/LedgerPage';
+import BillDraftsPage from './pages/BillDraftsPage';
 import type { ReactNode } from 'react';
 
 interface RouteConfig {
@@ -145,6 +147,23 @@ const routes: RouteConfig[] = [
     name: 'Bills',
     path: '/bills',
     element: <BillListPage />,
+  },
+  {
+    name: 'Bill Drafts',
+    path: '/bills/drafts',
+    element: <BillDraftsPage />,
+    visible: false,
+  },
+  {
+    name: 'Resume Bill Draft',
+    path: '/bills/drafts/:draftId',
+    element: <CreateBillPage />,
+    visible: false,
+  },
+  {
+    name: 'Ledger',
+    path: '/ledger',
+    element: <LedgerPage />,
   },
   {
     name: 'Cash Memo',

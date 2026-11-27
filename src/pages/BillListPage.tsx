@@ -13,13 +13,60 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { useAuth } from '@/contexts/AuthContext';
 import { getBillById, getBillsByDateRange, getBillsByPaymentDateRange, getMyBills, getMyCompany, getMyCustomers, updateBillPaymentStatus } from '@/db/api';
+import { getBillDrafts } from '@/lib/billDrafts';
 import { supabase } from '@/db/supabase';
 import type { Bill, Customer } from '@/types';
 import { createBillPdfBase64 } from '@/lib/paymentEmail';
 
+interface BillListFilters {
+  searchQuery: string;
+  selectedCompanies: string[];
+  filterFromDate: string;
+  filterToDate: string;
+  filterPaymentStatus: 'all' | 'paid' | 'pending' | 'unpaid';
+}
+
+function getStoredBillFilters(storageKey: string): BillListFilters {
+  const defaultFilters: BillListFilters = {
+    searchQuery: '',
+    selectedCompanies: [],
+    filterFromDate: '',
+    filterToDate: '',
+    filterPaymentStatus: 'all',
+  };
+
+  try {
+    const stored = sessionStorage.getItem(storageKey);
+    if (!stored) return defaultFilters;
+    const parsed: unknown = JSON.parse(stored);
+    if (!parsed || typeof parsed !== 'object') return defaultFilters;
+
+    const filters = parsed as Partial<BillListFilters>;
+    return {
+      searchQuery: typeof filters.searchQuery === 'string' ? filters.searchQuery : defaultFilters.searchQuery,
+      selectedCompanies: Array.isArray(filters.selectedCompanies)
+        ? filters.selectedCompanies.filter((name): name is string => typeof name === 'string')
+        : defaultFilters.selectedCompanies,
+      filterFromDate: typeof filters.filterFromDate === 'string' ? filters.filterFromDate : defaultFilters.filterFromDate,
+      filterToDate: typeof filters.filterToDate === 'string' ? filters.filterToDate : defaultFilters.filterToDate,
+      filterPaymentStatus: ['all', 'paid', 'pending', 'unpaid'].includes(filters.filterPaymentStatus || '')
+        ? filters.filterPaymentStatus as BillListFilters['filterPaymentStatus']
+        : defaultFilters.filterPaymentStatus,
+    };
+  } catch (error) {
+    console.error('Failed to restore bill list filters:', error);
+    return defaultFilters;
+  }
+}
+
 export default function BillListPage() {
+  const { user } = useAuth();
+  const filterStorageKey = `businessplus:bills-filters:${user?.id || 'anonymous'}`;
+  const [storedFilters] = useState(() => getStoredBillFilters(filterStorageKey));
   const [bills, setBills] = useState<Bill[]>([]);
+  const [draftCount, setDraftCount] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [exportLoading, setExportLoading] = useState(false);
@@ -27,18 +74,47 @@ export default function BillListPage() {
   const [endDate, setEndDate] = useState('');
   const [exportCompanies, setExportCompanies] = useState<string[]>([]);
   const [exportPaymentStatus, setExportPaymentStatus] = useState<'all' | 'paid' | 'pending' | 'unpaid'>('all');
-  const [filterFromDate, setFilterFromDate] = useState('');
-  const [filterToDate, setFilterToDate] = useState('');
-  const [filterPaymentStatus, setFilterPaymentStatus] = useState<'all' | 'paid' | 'pending' | 'unpaid'>('all');
+  const [filterFromDate, setFilterFromDate] = useState(storedFilters.filterFromDate);
+  const [filterToDate, setFilterToDate] = useState(storedFilters.filterToDate);
+  const [filterPaymentStatus, setFilterPaymentStatus] = useState<'all' | 'paid' | 'pending' | 'unpaid'>(storedFilters.filterPaymentStatus);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCompanies, setSelectedCompanies] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState(storedFilters.searchQuery);
+  const [selectedCompanies, setSelectedCompanies] = useState<string[]>(storedFilters.selectedCompanies);
   const navigate = useNavigate();
 
   useEffect(() => {
     loadBills();
     loadCustomers();
   }, []);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setDraftCount(0);
+      return;
+    }
+    try {
+      setDraftCount(getBillDrafts(user.id).length);
+    } catch (error) {
+      console.error('Failed to count bill drafts:', error);
+      toast.error('Could not load the saved bill draft count');
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    try {
+      const filters: BillListFilters = {
+        searchQuery,
+        selectedCompanies,
+        filterFromDate,
+        filterToDate,
+        filterPaymentStatus,
+      };
+      sessionStorage.setItem(filterStorageKey, JSON.stringify(filters));
+    } catch (error) {
+      console.error('Failed to save bill list filters:', error);
+      toast.error('Could not save bill filters for when you return to the list');
+    }
+  }, [filterStorageKey, searchQuery, selectedCompanies, filterFromDate, filterToDate, filterPaymentStatus]);
 
   const loadBills = async () => {
     try {
@@ -470,6 +546,19 @@ export default function BillListPage() {
           <CardTitle className="text-lg sm:text-xl">Search & Filter</CardTitle>
         </CardHeader>
         <CardContent className="px-4 sm:px-6 pb-4 sm:pb-6">
+          <button
+            type="button"
+            onClick={() => navigate('/bills/drafts')}
+            className="mb-4 flex w-full items-center justify-between rounded-lg border bg-muted/30 p-4 text-left transition-colors hover:bg-muted/60"
+          >
+            <span>
+              <span className="block font-semibold">Bill Drafts</span>
+              <span className="text-sm text-muted-foreground">Continue an unfinished bill</span>
+            </span>
+            <span className="rounded-full bg-primary px-3 py-1 text-sm font-medium text-primary-foreground">
+              {draftCount}
+            </span>
+          </button>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {/* Search Input */}
             <div className="flex-1">

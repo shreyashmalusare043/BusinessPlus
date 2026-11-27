@@ -417,6 +417,10 @@ export default function MaterialInventoryPage() {
       toast.error('Item name and a valid quantity are required');
       return;
     }
+    if (activeTab === 'in' && !form.document_number.trim()) {
+      toast.error('Challan number is required for Order In');
+      return;
+    }
     setSaving(true);
     try {
       if (editingMovementId) {
@@ -466,7 +470,15 @@ export default function MaterialInventoryPage() {
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   <div className="space-y-2"><Label>Date</Label><Input type="date" value={form.movement_date} onChange={(event) => updateField('movement_date', event.target.value)} /></div>
-                  <div className="space-y-2"><Label>Document No.</Label><Input value={form.document_number} onChange={(event) => updateField('document_number', event.target.value)} placeholder="Challan / Bill / PO no." /></div>
+                  <div className="space-y-2">
+                    <Label>{activeTab === 'in' ? 'Challan No. *' : 'Document No.'}</Label>
+                    <Input
+                      value={form.document_number}
+                      onChange={(event) => updateField('document_number', event.target.value)}
+                      placeholder={activeTab === 'in' ? 'Enter challan number' : 'Enter document number'}
+                      required={activeTab === 'in'}
+                    />
+                  </div>
                   <div className={activeTab === 'in' ? 'space-y-2' : 'hidden'}><Label>P.O. No.</Label><Input value={form.purchase_order_number} onChange={(event) => updateField('purchase_order_number', event.target.value)} placeholder="Enter purchase order number" /></div>
                   <div className="hidden"><Label>Document Type</Label><Input value={form.document_type} onChange={(event) => updateField('document_type', event.target.value)} placeholder="Challan, invoice, purchase" /></div>
                   <div className="space-y-2"><Label>Party / Company</Label><Select value={customers.find((customer) => customer.company_name === form.party_name)?.id || ''} onValueChange={handleCustomerSelect}><SelectTrigger><SelectValue placeholder="Select company" /></SelectTrigger><SelectContent>{customers.map((customer) => <SelectItem key={customer.id} value={customer.id}>{customer.company_name}</SelectItem>)}<SelectItem value="__new__">+ Add new company</SelectItem></SelectContent></Select></div>
