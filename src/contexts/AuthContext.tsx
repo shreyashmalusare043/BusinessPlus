@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { supabase } from '@/db/supabase';
 import type { User } from '@supabase/supabase-js';
-import type { Profile } from '@/types';
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { supabase } from '@/db/supabase';
+import type { Profile } from '@/types';
 
 export async function getProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await supabase
@@ -78,19 +78,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithEmail = async (email: string, password: string) => {
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { error } = await supabase.auth.signInWithPassword({
         email,
         password,
       });
 
       if (error) throw error;
-
-      // Check if email is confirmed
-      if (data.user && !data.user.email_confirmed_at) {
-        // Sign out the user immediately
-        await supabase.auth.signOut();
-        throw new Error('Please verify your email before logging in. Check your inbox for the verification link.');
-      }
 
       return { error: null };
     } catch (error) {
@@ -100,18 +93,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUpWithEmail = async (username: string, email: string, password: string) => {
     try {
-      const { error } = await supabase.auth.signUp({
+      const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
           data: {
             username,
           },
-          emailRedirectTo: window.location.origin + '/login',
         },
       });
 
       if (error) throw error;
+      if (!data.session || !data.user) {
+        throw new Error(
+          'Account created, but automatic login is unavailable. Disable email confirmations in Supabase Auth settings, then try again.',
+        );
+      }
+
+      const profileData = await getProfile(data.user.id);
+      if (!profileData) {
+        throw new Error('Account created, but your profile could not be loaded. Please contact support.');
+      }
+
+      setUser(data.user);
+      setProfile(profileData);
       return { error: null };
     } catch (error) {
       return { error: error as Error };

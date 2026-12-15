@@ -26,14 +26,20 @@ export default function ViewWorkOrderPage() {
     const loadWorkOrder = async () => {
       if (!id) return;
       setLoading(true);
-      const order = await getWorkOrderById(id);
-      if (order) {
-        setWorkOrder(order);
-      } else {
-        toast.error('Work order not found');
+      try {
+        const order = await getWorkOrderById(id);
+        if (order) {
+          setWorkOrder(order);
+        } else {
+          toast.error('Work order not found');
+          navigate('/work-orders');
+        }
+      } catch (error: any) {
+        toast.error(error.message || 'Failed to load work order');
         navigate('/work-orders');
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
 
     loadWorkOrder();
@@ -184,6 +190,48 @@ export default function ViewWorkOrderPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Work Order Items &amp; Progress</CardTitle>
+          <CardDescription>Quantity and completion are tracked separately for each item.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Item</TableHead>
+                  <TableHead>Ordered</TableHead>
+                  <TableHead>Completed</TableHead>
+                  <TableHead>Pending</TableHead>
+                  <TableHead>Returned</TableHead>
+                  <TableHead>Rate / Piece</TableHead>
+                  <TableHead className="text-right">Value</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(workOrder.items || []).map((item) => (
+                  <TableRow key={item.id}>
+                    <TableCell className="font-medium">{item.item_name}</TableCell>
+                    <TableCell>{item.quantity_ordered}</TableCell>
+                    <TableCell>{item.quantity_completed}</TableCell>
+                    <TableCell>{item.quantity_pending}</TableCell>
+                    <TableCell>{item.quantity_returned}</TableCell>
+                    <TableCell>₹{item.rate_per_piece.toLocaleString()}</TableCell>
+                    <TableCell className="text-right">₹{item.total_value.toLocaleString()}</TableCell>
+                  </TableRow>
+                ))}
+                {(!workOrder.items || workOrder.items.length === 0) && (
+                  <TableRow>
+                    <TableCell colSpan={7} className="text-center text-muted-foreground">No items in this work order.</TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Work Track Integration */}
       {workOrder.work_logs && workOrder.work_logs.length > 0 && (

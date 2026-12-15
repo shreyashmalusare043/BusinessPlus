@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ import { getMyCompany, createOrUpdateCompany } from '@/db/api';
 import { supabase } from '@/db/supabase';
 import type { CompanyForm } from '@/types';
 import { Building2, Landmark, Loader2, ShieldCheck } from 'lucide-react';
+import { verifyGstNumber, type GstQuota } from '@/lib/gstVerification';
 
 export default function CompanySetupPage() {
   const [loading, setLoading] = useState(false);
@@ -19,6 +20,10 @@ export default function CompanySetupPage() {
   const navigate = useNavigate();
   const [uploadingImage, setUploadingImage] = useState<'logo_url' | 'signature_url' | 'stamp_url' | null>(null);
   const [agreeToDataSecurity, setAgreeToDataSecurity] = useState(false);
+  const [verifyingGST, setVerifyingGST] = useState(false);
+  const [gstQuota, setGstQuota] = useState<GstQuota | null>(null);
+  const verifiedGSTNumber = useRef<string | null>(null);
+  const gstLookupInFlight = useRef(false);
 
   const form = useForm<CompanyForm>({
     defaultValues: {
@@ -66,6 +71,46 @@ export default function CompanySetupPage() {
       }
     } catch (error) {
       console.error('Failed to load company:', error);
+    }
+  };
+
+  const verifyGST = async (value: string) => {
+    const gstNumber = value.trim().toUpperCase();
+    if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstNumber)) {
+      toast.error('Enter a valid 15-character GSTIN');
+      return;
+    }
+    if (gstLookupInFlight.current || verifiedGSTNumber.current === gstNumber) return;
+
+    gstLookupInFlight.current = true;
+    setVerifyingGST(true);
+    try {
+      const data = await verifyGstNumber(gstNumber, 'customer');
+      setGstQuota(data.quota);
+
+      const companyName = data.trade_name || data.legal_name;
+      const companyAddress = [data.address, data.pincode].filter(Boolean).join(', ');
+      const currentCompanyName = form.getValues('company_name').trim();
+      const shouldReplaceCompanyName =
+        !currentCompanyName || (Boolean(data.trade_name) && currentCompanyName === data.legal_name?.trim());
+      if (companyName && shouldReplaceCompanyName) {
+        form.setValue('company_name', companyName, { shouldValidate: true });
+      }
+      if (companyAddress && !form.getValues('address').trim()) {
+        form.setValue('address', companyAddress, { shouldValidate: true });
+      }
+
+      verifiedGSTNumber.current = gstNumber;
+      toast.success(
+        companyName || companyAddress
+          ? `GSTIN verified${data.status ? ` (${data.status})` : ''}; available company details filled`
+          : `GSTIN verified${data.status ? ` (${data.status})` : ''}`,
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to verify GSTIN');
+    } finally {
+      gstLookupInFlight.current = false;
+      setVerifyingGST(false);
     }
   };
 
@@ -153,13 +198,40 @@ export default function CompanySetupPage() {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>GST Number (Optional)</FormLabel>
-                    <FormControl>
-                      <Input 
-                        {...field} 
-                        placeholder="Enter 15-character GST number" 
-                        maxLength={15}
-                      />
-                    </FormControl>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <FormControl>
+                        <Input
+                          {...field}
+                          placeholder="Enter 15-character GST number"
+                          maxLength={15}
+                          disabled={verifyingGST}
+                          onChange={(event) => {
+                            const value = event.target.value.toUpperCase();
+                            field.onChange(value);
+                            if (verifiedGSTNumber.current !== value) verifiedGSTNumber.current = null;
+                          }}
+                          onBlur={() => {
+                            field.onBlur();
+                            if (field.value?.trim().length === 15) void verifyGST(field.value);
+                          }}
+                        />
+                      </FormControl>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="shrink-0"
+                        disabled={verifyingGST || field.value.trim().length !== 15}
+                        onClick={() => void verifyGST(field.value)}
+                      >
+                        {verifyingGST ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
+                        {verifyingGST ? 'Verifying...' : 'Verify GSTIN'}
+                      </Button>
+                    </div>
+                    <p className="text-sm text-muted-foreground">Company name and address will auto-fill after verification.</p>
+                    <p className="text-sm text-muted-foreground">
+                      This verification uses your customer free quota
+                      {gstQuota ? ` (${gstQuota.free_used}/50 used; ${gstQuota.paid_credits} paid credits)` : ''}.
+                    </p>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -424,7 +496,7 @@ export default function CompanySetupPage() {
               )}
 
               <div className="flex flex-col-reverse gap-3 border-t pt-6 sm:flex-row sm:justify-end">
-                <Button type="submit" disabled={loading || uploadingImage !== null} className="sm:min-w-40">
+                <Button type="submit" disabled={loading || uploadingImage !== null || verifyingGST} className="sm:min-w-40">
                   {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                   {existingCompany ? 'Update Company' : 'Complete Setup'}
                 </Button>

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, ChevronRight, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,11 +8,14 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { createCustomer, createMaterialInventoryMovement, deleteMaterialInventoryMovement, getMaterialInventoryMovements, getMyCustomers, updateMaterialInventoryMovement } from '@/db/api';
-import type { Customer, MaterialInventoryMovement, MaterialInventoryMovementForm } from '@/types';
+import { createCustomer, createMaterialInventoryMovement, deleteMaterialInventoryMovement, getMaterialInventoryMovements, getMyCustomers, getMySuppliers, updateMaterialInventoryMovement } from '@/db/api';
+import type { Customer, MaterialInventoryCategory, MaterialInventoryMovement, MaterialInventoryMovementForm, Supplier } from '@/types';
+import GstVerificationControls from '@/components/common/GstVerificationControls';
+import type { GstVerificationResult } from '@/lib/gstVerification';
 
 const emptyForm = (movementType: 'in' | 'out'): MaterialInventoryMovementForm => ({
   movement_type: movementType,
+  inventory_category: movementType === 'in' ? 'purchase' : 'sales',
   movement_date: new Date().toISOString().slice(0, 10),
   item_name: '',
   hsn_code: '',
@@ -260,15 +263,19 @@ void imageToDataUrl;
 
 export default function MaterialInventoryPage() {
   const [activeTab, setActiveTab] = useState<'in' | 'out'>('in');
+  const [historyCategory, setHistoryCategory] = useState<MaterialInventoryCategory>('purchase');
   const [form, setForm] = useState<MaterialInventoryMovementForm>(emptyForm('in'));
   const [movements, setMovements] = useState<MaterialInventoryMovement[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [showNewCustomer, setShowNewCustomer] = useState(false);
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newCustomerGst, setNewCustomerGst] = useState('');
   const [editingMovementId, setEditingMovementId] = useState<string | null>(null);
+  const [expandedParty, setExpandedParty] = useState<string | null>(null);
+  const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
   const formCardRef = useRef<HTMLDivElement>(null);
 
   const loadMovements = async () => {
@@ -284,21 +291,30 @@ export default function MaterialInventoryPage() {
   useEffect(() => {
     loadMovements();
     getMyCustomers().then(setCustomers).catch(() => undefined);
+    getMySuppliers().then(setSuppliers).catch(() => undefined);
   }, []);
 
   const switchTab = (value: string) => {
     const movementType = value as 'in' | 'out';
+    const currentCategory = form.inventory_category || (activeTab === 'in' ? 'purchase' : 'sales');
+    const inventoryCategory =
+      currentCategory === 'purchase' || currentCategory === 'sales'
+        ? movementType === 'in' ? 'purchase' : 'sales'
+        : currentCategory;
     setActiveTab(movementType);
-    setForm(emptyForm(movementType));
+    setForm({ ...emptyForm(movementType), inventory_category: inventoryCategory });
     setEditingMovementId(null);
+    setShowNewCustomer(false);
   };
 
   const handleEdit = (movement: MaterialInventoryMovement) => {
     setActiveTab(movement.movement_type);
+    setHistoryCategory(movement.inventory_category || (movement.movement_type === 'in' ? 'purchase' : 'sales'));
     setEditingMovementId(movement.id);
     setForm({
       ...emptyForm(movement.movement_type),
       movement_type: movement.movement_type,
+      inventory_category: movement.inventory_category || (movement.movement_type === 'in' ? 'purchase' : 'sales'),
       movement_date: movement.movement_date,
       item_name: movement.item_name,
       hsn_code: movement.hsn_code || '',
@@ -322,6 +338,8 @@ export default function MaterialInventoryPage() {
       notes: movement.notes || '',
       gst_rate: 18,
     });
+    setExpandedParty(null);
+    setExpandedOrder(null);
     requestAnimationFrame(() => {
       formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -361,11 +379,27 @@ export default function MaterialInventoryPage() {
   };
 
   const handleCustomerSelect = (value: string) => {
-    if (value === '__new__') {
+    if (value === '__new_customer__') {
       setShowNewCustomer(true);
       return;
     }
-    const customer = customers.find((item) => item.id === value);
+    const [partyType, partyId] = value.split(':');
+    if (partyType === 'supplier') {
+      const supplier = suppliers.find((item) => item.id === partyId);
+      if (!supplier) return;
+      setShowNewCustomer(false);
+      setForm((current) => ({
+        ...current,
+        party_name: supplier.company_name,
+        party_gstin: supplier.gst_number || '',
+        party_address: supplier.address || '',
+        supplier_gstin: supplier.gst_number || '',
+        job_work_supplier: current.inventory_category === 'job_work' ? supplier.company_name : current.job_work_supplier,
+      }));
+      return;
+    }
+
+    const customer = customers.find((item) => item.id === (partyType === 'customer' ? partyId : value));
     if (!customer) return;
     setShowNewCustomer(false);
     setForm((current) => ({
@@ -377,6 +411,14 @@ export default function MaterialInventoryPage() {
       customer_gstin: customer.gst_number || '',
       customer_address: customer.address || '',
     }));
+  };
+
+  const changeInventoryCategory = (value: string) => {
+    const category = value as MaterialInventoryCategory;
+    const movementType = category === 'purchase' ? 'in' : category === 'sales' ? 'out' : activeTab;
+    setActiveTab(movementType);
+    setForm((current) => ({ ...current, movement_type: movementType, inventory_category: category }));
+    setShowNewCustomer(false);
   };
 
   const handleAddCustomer = async () => {
@@ -417,8 +459,16 @@ export default function MaterialInventoryPage() {
       toast.error('Item name and a valid quantity are required');
       return;
     }
-    if (activeTab === 'in' && !form.document_number.trim()) {
-      toast.error('Challan number is required for Order In');
+    if (!form.document_number.trim()) {
+      toast.error('Document number is required for material movements');
+      return;
+    }
+    if (form.inventory_category === 'purchase' && activeTab !== 'in') {
+      toast.error('Purchase inventory entries must be recorded as Order In');
+      return;
+    }
+    if (form.inventory_category === 'sales' && activeTab !== 'out') {
+      toast.error('Sales inventory entries must be recorded as Order Out');
       return;
     }
     setSaving(true);
@@ -440,25 +490,68 @@ export default function MaterialInventoryPage() {
     }
   };
 
-  const visibleMovements = movements.filter((movement) => movement.movement_type === activeTab);
+  const visibleMovements = movements.filter((movement) => {
+    const category = movement.inventory_category || (movement.movement_type === 'in' ? 'purchase' : 'sales');
+    return category === historyCategory;
+  });
+  const historyParties = new Map<string, {
+    name: string;
+    orders: Map<string, { label: string; movements: MaterialInventoryMovement[] }>;
+  }>();
+  visibleMovements.forEach((movement) => {
+    const partyName = movement.party_name || movement.customer_name || movement.job_work_supplier || 'Party not specified';
+    const partyKey = partyName.trim().toLocaleLowerCase();
+    let party = historyParties.get(partyKey);
+    if (!party) {
+      party = { name: partyName, orders: new Map() };
+      historyParties.set(partyKey, party);
+    }
+    const orderLabel =
+      movement.purchase_order_number ||
+      movement.order_number ||
+      movement.order_id ||
+      movement.document_number ||
+      'Order / document not specified';
+    const orderKey = `${partyKey}:${orderLabel.trim().toLocaleLowerCase()}`;
+    let order = party.orders.get(orderKey);
+    if (!order) {
+      order = { label: orderLabel, movements: [] };
+      party.orders.set(orderKey, order);
+    }
+    order.movements.push(movement);
+  });
+  const partyGroups = Array.from(historyParties.entries()).map(([key, party]) => ({
+    key,
+    ...party,
+    orders: Array.from(party.orders.entries()).map(([orderKey, order]) => ({ key: orderKey, ...order })),
+  }));
+  const partyOptions =
+    form.inventory_category === 'purchase' || form.inventory_category === 'job_work'
+      ? suppliers.map((supplier) => ({ id: `supplier:${supplier.id}`, name: supplier.company_name, label: supplier.company_name }))
+      : form.inventory_category === 'sales'
+        ? customers.map((customer) => ({ id: `customer:${customer.id}`, name: customer.company_name, label: customer.company_name }))
+        : [
+            ...customers.map((customer) => ({ id: `customer:${customer.id}`, name: customer.company_name, label: `${customer.company_name} (Customer)` })),
+            ...suppliers.map((supplier) => ({ id: `supplier:${supplier.id}`, name: supplier.company_name, label: `${supplier.company_name} (Supplier)` })),
+          ];
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold">Material Inventory</h1>
+        <h1 className="text-2xl font-bold sm:text-3xl">Material Inventory</h1>
         <p className="text-muted-foreground mt-1">Track material received and issued with manual or document-assisted entry.</p>
       </div>
 
       <Tabs value={activeTab} onValueChange={switchTab}>
         <TabsList className="grid w-full max-w-md grid-cols-2">
-          <TabsTrigger value="in"><ArrowDownToLine className="mr-2 h-4 w-4" />Order In</TabsTrigger>
-          <TabsTrigger value="out"><ArrowUpFromLine className="mr-2 h-4 w-4" />Order Out</TabsTrigger>
+          <TabsTrigger value="in"><ArrowDownToLine className="mr-2 h-4 w-4" />Inward Entry</TabsTrigger>
+          <TabsTrigger value="out"><ArrowUpFromLine className="mr-2 h-4 w-4" />Outward Entry</TabsTrigger>
         </TabsList>
 
         <TabsContent value={activeTab} className="space-y-6">
           <Card ref={formCardRef}>
             <CardHeader>
-              <CardTitle>{activeTab === 'in' ? 'Receive Material' : 'Issue Material'}</CardTitle>
+              <CardTitle>{activeTab === 'in' ? 'Record Inward Material' : 'Record Outward Material'}</CardTitle>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSubmit} className="space-y-4">
@@ -469,19 +562,58 @@ export default function MaterialInventoryPage() {
                   {editingMovementId && <Button type="button" variant="outline" onClick={cancelEdit}><X className="mr-2 h-4 w-4" />Cancel Edit</Button>}
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div className="space-y-2">
+                    <Label>Inventory Type *</Label>
+                    <Select value={form.inventory_category || 'other'} onValueChange={changeInventoryCategory}>
+                      <SelectTrigger><SelectValue placeholder="Select inventory type" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="purchase">Purchase Inventory</SelectItem>
+                        <SelectItem value="sales">Sales Inventory</SelectItem>
+                        <SelectItem value="job_work">Job Work</SelectItem>
+                        <SelectItem value="other">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                   <div className="space-y-2"><Label>Date</Label><Input type="date" value={form.movement_date} onChange={(event) => updateField('movement_date', event.target.value)} /></div>
                   <div className="space-y-2">
-                    <Label>{activeTab === 'in' ? 'Challan No. *' : 'Document No.'}</Label>
+                    <Label>{activeTab === 'in' ? 'Challan No. *' : 'Document No. *'}</Label>
                     <Input
                       value={form.document_number}
                       onChange={(event) => updateField('document_number', event.target.value)}
                       placeholder={activeTab === 'in' ? 'Enter challan number' : 'Enter document number'}
-                      required={activeTab === 'in'}
+                      required
                     />
                   </div>
                   <div className={activeTab === 'in' ? 'space-y-2' : 'hidden'}><Label>P.O. No.</Label><Input value={form.purchase_order_number} onChange={(event) => updateField('purchase_order_number', event.target.value)} placeholder="Enter purchase order number" /></div>
                   <div className="hidden"><Label>Document Type</Label><Input value={form.document_type} onChange={(event) => updateField('document_type', event.target.value)} placeholder="Challan, invoice, purchase" /></div>
-                  <div className="space-y-2"><Label>Party / Company</Label><Select value={customers.find((customer) => customer.company_name === form.party_name)?.id || ''} onValueChange={handleCustomerSelect}><SelectTrigger><SelectValue placeholder="Select company" /></SelectTrigger><SelectContent>{customers.map((customer) => <SelectItem key={customer.id} value={customer.id}>{customer.company_name}</SelectItem>)}<SelectItem value="__new__">+ Add new company</SelectItem></SelectContent></Select></div>
+                  <div className="space-y-2">
+                    <Label>{form.inventory_category === 'purchase' ? 'Supplier' : form.inventory_category === 'sales' ? 'Customer' : 'Party / Company'}</Label>
+                    <div className="flex h-9 min-w-0 overflow-hidden rounded-md border border-input bg-background transition-colors focus-within:ring-1 focus-within:ring-ring">
+                      <Input
+                        className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
+                        value={form.party_name}
+                        onChange={(event) => updateField('party_name', event.target.value)}
+                        placeholder={form.inventory_category === 'purchase' ? 'Select or enter supplier name' : 'Select or enter party name'}
+                      />
+                      <Select
+                        value={partyOptions.find((option) => option.name === form.party_name)?.id || ''}
+                        onValueChange={handleCustomerSelect}
+                      >
+                        <SelectTrigger
+                          className="h-full w-10 shrink-0 rounded-none border-0 border-l border-input bg-transparent px-2 shadow-none focus:ring-0 focus-visible:ring-0"
+                          aria-label={`Choose saved ${form.inventory_category === 'purchase' ? 'supplier' : 'party'}`}
+                        >
+                          <span className="sr-only">Choose a saved party</span>
+                        </SelectTrigger>
+                        <SelectContent side="bottom" avoidCollisions={false}>
+                          {partyOptions.map((option) => <SelectItem key={option.id} value={option.id}>{option.label}</SelectItem>)}
+                          {(form.inventory_category === 'sales' || form.inventory_category === 'other') && (
+                            <SelectItem value="__new_customer__">+ Add new customer</SelectItem>
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
                   <div className="hidden"><Label>Party GSTIN</Label><Input value={form.party_gstin} onChange={(event) => updateField('party_gstin', event.target.value)} /></div>
                   <div className="hidden"><Label>Party Address</Label><Input value={form.party_address} onChange={(event) => updateField('party_address', event.target.value)} /></div>
                   <div className="hidden"><Label>Customer</Label><Input value={form.customer_name} readOnly /></div>
@@ -506,7 +638,7 @@ export default function MaterialInventoryPage() {
                 </div>
                 {showNewCustomer && <div className="grid grid-cols-1 gap-4 rounded-md border p-4 md:grid-cols-3">
                   <div className="space-y-2"><Label>New Company Name</Label><Input value={newCustomerName} onChange={(event) => setNewCustomerName(event.target.value)} placeholder="Company name" /></div>
-                  <div className="space-y-2"><Label>GSTIN</Label><Input value={newCustomerGst} onChange={(event) => setNewCustomerGst(event.target.value)} placeholder="Optional GSTIN" /></div>
+                  <div className="space-y-2"><Label>GSTIN</Label><Input value={newCustomerGst} maxLength={15} onChange={(event) => setNewCustomerGst(event.target.value.toUpperCase())} placeholder="Optional GSTIN" /><GstVerificationControls category="customer" gstNumber={newCustomerGst} onVerified={(details: GstVerificationResult) => { const companyName = details.trade_name || details.legal_name; if (companyName && !newCustomerName.trim()) setNewCustomerName(companyName); }} /></div>
                   <div className="flex items-end"><Button type="button" variant="secondary" onClick={handleAddCustomer}>Add Company</Button></div>
                 </div>}
                 <div className="grid grid-cols-1 gap-3 rounded-md border p-4 md:grid-cols-3">
@@ -520,13 +652,126 @@ export default function MaterialInventoryPage() {
           </Card>
 
           <Card>
-            <CardHeader><CardTitle>{activeTab === 'in' ? 'Order In History' : 'Order Out History'}</CardTitle></CardHeader>
+            <CardHeader>
+              <CardTitle>Inventory Orders</CardTitle>
+              <p className="text-sm text-muted-foreground">Choose a party, then an order, to see its individual items.</p>
+            </CardHeader>
             <CardContent>
-              {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : visibleMovements.length === 0 ? <p className="text-sm text-muted-foreground">No entries yet.</p> : (
-                <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Item</TableHead><TableHead>Party</TableHead><TableHead>Challan / Document</TableHead><TableHead>PO No.</TableHead><TableHead className="text-right">Quantity</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Source</TableHead><TableHead>Action</TableHead></TableRow></TableHeader><TableBody>
-                  {visibleMovements.map((movement) => <TableRow key={movement.id}><TableCell>{new Date(movement.movement_date).toLocaleDateString()}</TableCell><TableCell className="font-medium">{movement.item_name}</TableCell><TableCell>{movement.party_name || '-'}</TableCell><TableCell>{movement.document_number || '-'}</TableCell><TableCell>{movement.purchase_order_number || '-'}</TableCell><TableCell className="text-right">{movement.quantity} {movement.unit}</TableCell><TableCell className="text-right">₹{Number(movement.total_amount || 0).toFixed(2)}</TableCell><TableCell>{movement.source}</TableCell><TableCell><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" onClick={() => handleEdit(movement)} aria-label={`Edit ${movement.item_name}`}><Pencil className="h-4 w-4" /></Button><Button type="button" variant="ghost" size="icon" onClick={() => handleDelete(movement)} aria-label={`Delete ${movement.item_name}`} className="text-destructive hover:text-destructive"><Trash2 className="h-4 w-4" /></Button></div></TableCell></TableRow>)}
-                </TableBody></Table></div>
-              )}
+              <Tabs
+                value={historyCategory}
+                onValueChange={(value) => {
+                  setHistoryCategory(value as MaterialInventoryCategory);
+                  setExpandedParty(null);
+                  setExpandedOrder(null);
+                }}
+              >
+                <TabsList className="mb-4 grid h-auto w-full grid-cols-2 md:grid-cols-4">
+                  <TabsTrigger value="purchase">Purchase Inventory</TabsTrigger>
+                  <TabsTrigger value="sales">Sales Inventory</TabsTrigger>
+                  <TabsTrigger value="job_work">Job Work</TabsTrigger>
+                  <TabsTrigger value="other">Other</TabsTrigger>
+                </TabsList>
+                <TabsContent value={historyCategory}>
+                  {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : partyGroups.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No orders in this inventory yet.</p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>
+                              {historyCategory === 'purchase' || historyCategory === 'job_work' ? 'Supplier / Item' : 'Customer / Item'}
+                            </TableHead>
+                            <TableHead>Date / Orders</TableHead>
+                            <TableHead className="text-right">Items / Quantity</TableHead>
+                            <TableHead className="text-right">Total / Amount</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {partyGroups.map((party) => {
+                            const partyItemCount = party.orders.reduce((sum, order) => sum + order.movements.length, 0);
+                            const partyTotal = party.orders.reduce(
+                              (sum, order) => sum + order.movements.reduce((orderSum, movement) => orderSum + Number(movement.total_amount || movement.amount || 0), 0),
+                              0,
+                            );
+                            const isPartyExpanded = expandedParty === party.key;
+                            return (
+                              <Fragment key={party.key}>
+                                <TableRow>
+                                  <TableCell>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      className="h-auto p-1 font-semibold"
+                                      onClick={() => {
+                                        setExpandedParty(isPartyExpanded ? null : party.key);
+                                        setExpandedOrder(null);
+                                      }}
+                                    >
+                                      {isPartyExpanded ? <ChevronDown className="mr-2 h-4 w-4" /> : <ChevronRight className="mr-2 h-4 w-4" />}
+                                      {party.name}
+                                    </Button>
+                                  </TableCell>
+                                  <TableCell className="text-right">{party.orders.length}</TableCell>
+                                  <TableCell className="text-right">{partyItemCount}</TableCell>
+                                  <TableCell className="text-right">₹{partyTotal.toFixed(2)}</TableCell>
+                                </TableRow>
+                                {isPartyExpanded && party.orders.map((order) => {
+                                  const orderKey = `${party.key}:${order.key}`;
+                                  const isOrderExpanded = expandedOrder === orderKey;
+                                  const orderTotal = order.movements.reduce(
+                                    (sum, movement) => sum + Number(movement.total_amount || movement.amount || 0),
+                                    0,
+                                  );
+                                  return (
+                                    <Fragment key={order.key}>
+                                      <TableRow className="bg-muted/30">
+                                        <TableCell colSpan={4} className="pl-8">
+                                          <Button
+                                            type="button"
+                                            variant="ghost"
+                                            className="h-auto p-1"
+                                            onClick={() => setExpandedOrder(isOrderExpanded ? null : orderKey)}
+                                          >
+                                            {isOrderExpanded ? <ChevronDown className="mr-2 h-4 w-4" /> : <ChevronRight className="mr-2 h-4 w-4" />}
+                                            {order.label} <span className="ml-2 text-muted-foreground">({order.movements.length} items · ₹{orderTotal.toFixed(2)})</span>
+                                          </Button>
+                                        </TableCell>
+                                      </TableRow>
+                                      {isOrderExpanded && order.movements.map((movement) => (
+                                        <TableRow key={movement.id}>
+                                          <TableCell className="pl-16">{movement.item_name}</TableCell>
+                                          <TableCell>
+                                            <div>{new Date(`${movement.movement_date}T00:00:00`).toLocaleDateString('en-IN')}</div>
+                                            <div className="text-xs text-muted-foreground">
+                                              Recorded {new Date(movement.created_at).toLocaleString('en-IN', {
+                                                dateStyle: 'medium',
+                                                timeStyle: 'short',
+                                              })}
+                                            </div>
+                                          </TableCell>
+                                          <TableCell className="text-right">{movement.quantity} {movement.unit}</TableCell>
+                                          <TableCell className="text-right">
+                                            <div className="flex items-center justify-end gap-1">
+                                              ₹{Number(movement.total_amount || movement.amount || 0).toFixed(2)}
+                                              <Button type="button" variant="ghost" size="icon" onClick={() => handleEdit(movement)} aria-label={`Edit ${movement.item_name}`}><Pencil className="h-4 w-4" /></Button>
+                                              <Button type="button" variant="ghost" size="icon" onClick={() => handleDelete(movement)} aria-label={`Delete ${movement.item_name}`} className="text-destructive hover:text-destructive"><Trash2 className="h-4 w-4" /></Button>
+                                            </div>
+                                          </TableCell>
+                                        </TableRow>
+                                      ))}
+                                    </Fragment>
+                                  );
+                                })}
+                              </Fragment>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+                </TabsContent>
+              </Tabs>
             </CardContent>
           </Card>
         </TabsContent>

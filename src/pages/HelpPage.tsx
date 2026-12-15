@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
@@ -9,15 +10,30 @@ import { toast } from 'sonner';
 import { useForm } from 'react-hook-form';
 import { HelpCircle, Mail, MessageSquare } from 'lucide-react';
 
+interface SupportRequestState {
+  subject?: string;
+  message?: string;
+}
+
 export default function HelpPage() {
   const [submitting, setSubmitting] = useState(false);
+  const location = useLocation();
+  const request = location.state as SupportRequestState | null;
+  const requestSubject = request?.subject ?? '';
+  const requestMessage = request?.message ?? '';
 
   const form = useForm({
     defaultValues: {
-      subject: '',
-      message: '',
+      subject: requestSubject,
+      message: requestMessage,
     },
   });
+
+  useEffect(() => {
+    if (requestSubject || requestMessage) {
+      form.reset({ subject: requestSubject, message: requestMessage });
+    }
+  }, [form, location.key, requestSubject, requestMessage]);
 
   const handleSubmit = async (data: any) => {
     setSubmitting(true);

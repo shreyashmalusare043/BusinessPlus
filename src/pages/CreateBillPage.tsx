@@ -22,6 +22,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { deleteBillDraft, getBillDraft, saveBillDraft } from '@/lib/billDrafts';
 import type { Bill, BillForm, BillItemForm, Customer, BillWithItems, AvailableInwardItem, DeliveryChallanWithItems } from '@/types';
 import { createBillPdfBase64 } from '@/lib/paymentEmail';
+import GstVerificationControls from '@/components/common/GstVerificationControls';
+import type { GstVerificationResult } from '@/lib/gstVerification';
 
 const BILL_ITEM_UNITS = ['Nos', 'Ltr', 'Kg', 'MT'];
 
@@ -596,8 +598,27 @@ export default function CreateBillPage() {
                   <FormItem>
                     <FormLabel>GST Number</FormLabel>
                     <FormControl>
-                      <Input {...field} placeholder="Enter GST number" />
+                      <Input
+                        {...field}
+                        placeholder="Enter GST number"
+                        maxLength={15}
+                        onChange={(event) => field.onChange(event.target.value.toUpperCase())}
+                      />
                     </FormControl>
+                    <GstVerificationControls
+                      category="customer"
+                      gstNumber={field.value || ''}
+                      onVerified={(details: GstVerificationResult) => {
+                        const companyName = details.trade_name || details.legal_name;
+                        if (companyName && !newCustomerForm.getValues('company_name').trim()) {
+                          newCustomerForm.setValue('company_name', companyName, { shouldValidate: true });
+                        }
+                        const address = [details.address, details.pincode].filter(Boolean).join(', ');
+                        if (address && !newCustomerForm.getValues('address').trim()) {
+                          newCustomerForm.setValue('address', address, { shouldValidate: true });
+                        }
+                      }}
+                    />
                     <FormMessage />
                   </FormItem>
                 )}
@@ -976,7 +997,14 @@ export default function CreateBillPage() {
                     <Button 
                       variant="link" 
                       className="p-0 h-auto ml-1 text-orange-600 hover:text-orange-700"
-                      onClick={() => navigate('/subscription')}
+                      onClick={() =>
+                        navigate('/help', {
+                          state: {
+                            subject: 'Premium access request',
+                            message: 'I would like to request premium access for payment email automation. Please contact me with the next steps.',
+                          },
+                        })
+                      }
                     >
                       Upgrade now
                     </Button> to unlock automated payment reminders and confirmations.

@@ -23,7 +23,6 @@ const App: React.FC = () => {
                 '/login',
                 '/signup',
                 '/company-setup',
-                '/verify-email',
                 '/forgot-password',
                 '/forgot-email',
                 '/reset-password',

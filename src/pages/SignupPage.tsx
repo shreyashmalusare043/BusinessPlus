@@ -1,13 +1,13 @@
+import { ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
-import { toast } from 'sonner';
 import { useForm } from 'react-hook-form';
-import { Loader2, ArrowLeft, Mail, Eye, EyeOff } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/AuthContext';
 
 interface SignupForm {
@@ -20,8 +20,6 @@ interface SignupForm {
 
 export default function SignupPage() {
   const [loading, setLoading] = useState(false);
-  const [emailSent, setEmailSent] = useState(false);
-  const [userEmail, setUserEmail] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const navigate = useNavigate();
@@ -54,60 +52,14 @@ export default function SignupPage() {
 
       if (error) throw error;
 
-      setUserEmail(data.email);
-      setEmailSent(true);
-      toast.success('Confirmation email sent! Please check your inbox.');
+      toast.success('Account created. You are now logged in.');
+      navigate('/dashboard', { replace: true });
     } catch (error: any) {
       toast.error(error.message || 'Signup failed');
     } finally {
       setLoading(false);
     }
   };
-
-  if (emailSent) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted p-4">
-        <Card className="w-full max-w-md shadow-lg">
-          <CardHeader className="space-y-1">
-            <div className="flex items-center justify-center gap-3 mb-4">
-              <div className="flex items-center justify-center w-12 h-12">
-                <img src="/images/logo/businesspluslogo.png" alt="" />
-              </div>
-              <h1 className="text-3xl font-bold text-foreground">BusinessPlus</h1>
-            </div>
-            <div className="flex items-center justify-center w-12 h-12 rounded-full bg-primary/10 mb-4">
-              <Mail className="h-6 w-6 text-primary" />
-            </div>
-            <CardTitle className="text-2xl font-bold">Check Your Email</CardTitle>
-            <CardDescription>
-              We've sent a confirmation link to <span className="font-semibold text-foreground">{userEmail}</span>
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="bg-muted rounded-md p-4 space-y-2">
-              <p className="text-sm text-muted-foreground">
-                Please click the confirmation link in your email to verify your account.
-              </p>
-              <p className="text-sm text-muted-foreground">
-                After confirming, you can login with your email and password.
-              </p>
-            </div>
-
-            <Button
-              onClick={() => navigate('/login')}
-              className="w-full"
-            >
-              Go to Login
-            </Button>
-
-            <div className="text-center text-sm text-muted-foreground">
-              <p>Didn't receive the email? Check your spam folder.</p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted p-4">

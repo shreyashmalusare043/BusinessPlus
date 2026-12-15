@@ -1,10 +1,12 @@
-import { ChevronDown, Download, Plus, Search, X } from 'lucide-react';
+import { ChevronDown, CircleDollarSign, Clock3, Download, FileText, Plus, Search, WalletCards, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -14,6 +16,43 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { getMyPurchaseOrders, getMySuppliers, getPurchaseOrdersByDateRange, updatePurchaseOrderPaymentStatus } from '@/db/api';
 import type { PurchaseOrder, Supplier } from '@/types';
+
+const formatCurrency = (amount: number) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount);
+
+function PurchaseMetricCard({
+  title,
+  value,
+  detail,
+  icon,
+  color,
+}: {
+  title: string;
+  value: string;
+  detail: string;
+  icon: ReactNode;
+  color: 'teal' | 'blue' | 'pink' | 'amber';
+}) {
+  const colorStyles = {
+    teal: 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-200',
+    blue: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
+    pink: 'bg-pink-100 text-pink-800 dark:bg-pink-950 dark:text-pink-200',
+    amber: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
+  };
+
+  return (
+    <Card>
+      <CardContent className="flex items-start justify-between p-5">
+        <div>
+          <p className="text-sm font-medium text-muted-foreground">{title}</p>
+          <p className="mt-3 text-2xl font-bold tracking-tight">{value}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
+        </div>
+        <span className={`rounded-lg p-2.5 ${colorStyles[color]}`}>{icon}</span>
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function PurchaseOrderListPage() {
   const [pos, setPOs] = useState<PurchaseOrder[]>([]);
@@ -27,7 +66,7 @@ export default function PurchaseOrderListPage() {
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSuppliers, setSelectedSuppliers] = useState<string[]>([]);
-  const [paymentStatus, setPaymentStatus] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [paymentStatus, setPaymentStatus] = useState<'all' | 'paid' | 'unpaid' | 'partially_paid'>('all');
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -89,6 +128,24 @@ export default function PurchaseOrderListPage() {
 
     return filtered;
   }, [pos, selectedSuppliers, paymentStatus, searchQuery, filterFromDate, filterToDate]);
+
+  const purchaseOverview = useMemo(() => {
+    const totalAmount = pos.reduce((sum, po) => sum + Number(po.grand_total || 0), 0);
+    const paidAmount = pos.reduce(
+      (sum, po) => sum + Number(po.amount_paid ?? (po.payment_status === 'paid' ? po.grand_total : 0)),
+      0,
+    );
+    return {
+      totalAmount,
+      paidAmount,
+      outstandingAmount: pos.reduce(
+        (sum, po) => sum + Math.max(0, Number(po.grand_total || 0) - Number(po.amount_paid ?? (po.payment_status === 'paid' ? po.grand_total : 0))),
+        0,
+      ),
+      paidCount: pos.filter((po) => po.payment_status === 'paid').length,
+      pendingCount: pos.filter((po) => po.payment_status !== 'paid').length,
+    };
+  }, [pos]);
 
   const handleClearFilters = () => {
     setSearchQuery('');
@@ -289,36 +346,36 @@ export default function PurchaseOrderListPage() {
 
   if (loading) {
     return (
-      <div className="space-y-4 sm:space-y-6">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
-          <Skeleton className="h-8 sm:h-9 w-40 sm:w-48 bg-muted" />
-          <div className="flex gap-2 w-full sm:w-auto">
-            <Skeleton className="h-9 sm:h-10 w-full sm:w-32 bg-muted" />
-            <Skeleton className="h-9 sm:h-10 w-full sm:w-40 bg-muted" />
+      <div className="mx-auto w-full max-w-[1500px] space-y-4 sm:space-y-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-2">
+            <Skeleton className="h-4 w-36 bg-muted" />
+            <Skeleton className="h-9 w-48 bg-muted" />
+            <Skeleton className="h-4 w-72 bg-muted" />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton className="h-10 w-32 bg-muted" />
+            <Skeleton className="h-10 w-44 bg-muted" />
           </div>
         </div>
-        <Card>
-          <CardHeader>
-            <Skeleton className="h-6 w-32 bg-muted" />
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              {[1, 2, 3].map((i) => (
-                <Skeleton key={i} className="h-12 w-full bg-muted" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {[1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-28 bg-muted" />)}
+        </div>
+        <Skeleton className="h-36 bg-muted" />
+        <Skeleton className="h-80 bg-muted" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
-        <h1 className="text-2xl sm:text-3xl font-bold">Purchase Orders</h1>
-        <div className="flex flex-col xs:flex-row gap-2 w-full sm:w-auto">
+    <div className="mx-auto w-full max-w-[1500px] space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="mb-1 text-sm font-medium text-primary">Purchases / Suppliers</p>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Purchase orders</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Track supplier invoices, payments and due dates.</p>
+        </div>
+        <div className="flex w-full flex-col gap-2 xs:flex-row sm:w-auto">
           <Dialog open={exportDialogOpen} onOpenChange={setExportDialogOpen}>
             <DialogTrigger asChild>
               <Button variant="outline" className="w-full xs:w-auto">
@@ -367,7 +424,7 @@ export default function PurchaseOrderListPage() {
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="export-payment-status" className="text-sm">Payment Status</Label>
-                  <Select value={paymentStatus} onValueChange={(value) => setPaymentStatus(value as 'all' | 'paid' | 'unpaid')}>
+                  <Select value={paymentStatus} onValueChange={(value) => setPaymentStatus(value as typeof paymentStatus)}>
                     <SelectTrigger id="export-payment-status" className="text-sm">
                       <SelectValue />
                     </SelectTrigger>
@@ -375,6 +432,7 @@ export default function PurchaseOrderListPage() {
                       <SelectItem value="all">All Purchase</SelectItem>
                       <SelectItem value="paid">Paid Purchase</SelectItem>
                       <SelectItem value="unpaid">Unpaid Purchase</SelectItem>
+                      <SelectItem value="partially_paid">Partially Paid</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -404,7 +462,7 @@ export default function PurchaseOrderListPage() {
               </div>
             </DialogContent>
           </Dialog>
-          <Button onClick={() => navigate('/purchase-orders/create')} className="w-full xs:w-auto">
+          <Button onClick={() => navigate('/purchase-orders/create')} className="w-full rounded-lg bg-amber-400 font-semibold text-slate-950 hover:bg-amber-300 xs:w-auto">
             <Plus className="mr-2 h-4 w-4" />
             <span className="hidden xs:inline">Create Purchase Order</span>
             <span className="xs:hidden">Create</span>
@@ -412,22 +470,52 @@ export default function PurchaseOrderListPage() {
         </div>
       </div>
 
-      {/* Search and Filter Section */}
+      <section aria-label="Purchase order overview" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <PurchaseMetricCard
+          title="Purchase orders"
+          value={pos.length.toLocaleString('en-IN')}
+          detail={`${purchaseOverview.pendingCount} awaiting payment`}
+          icon={<FileText className="h-5 w-5" />}
+          color="teal"
+        />
+        <PurchaseMetricCard
+          title="Total purchases"
+          value={formatCurrency(purchaseOverview.totalAmount)}
+          detail="Value of all purchase orders"
+          icon={<CircleDollarSign className="h-5 w-5" />}
+          color="blue"
+        />
+        <PurchaseMetricCard
+          title="Payments made"
+          value={formatCurrency(purchaseOverview.paidAmount)}
+          detail={`${purchaseOverview.paidCount} orders fully paid`}
+          icon={<WalletCards className="h-5 w-5" />}
+          color="pink"
+        />
+        <PurchaseMetricCard
+          title="Outstanding amount"
+          value={formatCurrency(purchaseOverview.outstandingAmount)}
+          detail="Payable to suppliers"
+          icon={<Clock3 className="h-5 w-5" />}
+          color="amber"
+        />
+      </section>
+
       <Card>
-        <CardHeader className="px-4 sm:px-6 py-4 sm:py-6">
-          <CardTitle className="text-lg sm:text-xl">Search & Filter</CardTitle>
+        <CardHeader className="px-4 py-4 sm:px-6">
+          <CardTitle className="text-lg">Find a purchase order</CardTitle>
+          <CardDescription>Search, filter by supplier, date range or payment status.</CardDescription>
         </CardHeader>
         <CardContent className="px-4 sm:px-6 pb-4 sm:pb-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {/* Search Input */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
             <div className="flex-1">
-              <Label htmlFor="search" className="text-xs sm:text-sm mb-2 block">Search Purchase Orders</Label>
+              <Label htmlFor="search" className="mb-2 block text-xs sm:text-sm">Search orders</Label>
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   id="search"
                   type="text"
-                  placeholder="Search by PO no, invoice no, supplier, or amount..."
+                  placeholder="Search by PO no, invoice, supplier or amount..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="pl-10 text-sm"
@@ -435,9 +523,8 @@ export default function PurchaseOrderListPage() {
               </div>
             </div>
 
-            {/* Supplier Filter */}
             <div className="flex-1">
-              <Label htmlFor="supplier-filter" className="text-xs sm:text-sm mb-2 block">Filter by Company</Label>
+              <Label htmlFor="supplier-filter" className="mb-2 block text-xs sm:text-sm">Filter by supplier</Label>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button id="supplier-filter" variant="outline" className="w-full justify-between text-sm font-normal">
@@ -468,7 +555,7 @@ export default function PurchaseOrderListPage() {
             </div>
 
             <div className="flex-1">
-              <Label htmlFor="filter-from-date" className="text-xs sm:text-sm mb-2 block">From Date</Label>
+              <Label htmlFor="filter-from-date" className="mb-2 block text-xs sm:text-sm">From date</Label>
               <Input
                 id="filter-from-date"
                 type="date"
@@ -480,7 +567,7 @@ export default function PurchaseOrderListPage() {
             </div>
 
             <div className="flex-1">
-              <Label htmlFor="filter-to-date" className="text-xs sm:text-sm mb-2 block">To Date</Label>
+              <Label htmlFor="filter-to-date" className="mb-2 block text-xs sm:text-sm">To date</Label>
               <Input
                 id="filter-to-date"
                 type="date"
@@ -492,39 +579,38 @@ export default function PurchaseOrderListPage() {
             </div>
 
             <div className="flex-1">
-              <Label htmlFor="payment-status-filter" className="text-xs sm:text-sm mb-2 block">Payment Status</Label>
-              <Select value={paymentStatus} onValueChange={(value) => setPaymentStatus(value as 'all' | 'paid' | 'unpaid')}>
+              <Label htmlFor="payment-status-filter" className="mb-2 block text-xs sm:text-sm">Payment status</Label>
+              <Select value={paymentStatus} onValueChange={(value) => setPaymentStatus(value as typeof paymentStatus)}>
                 <SelectTrigger id="payment-status-filter" className="text-sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Purchase</SelectItem>
-                  <SelectItem value="paid">Paid Purchase</SelectItem>
-                  <SelectItem value="unpaid">Unpaid Purchase</SelectItem>
+                  <SelectItem value="all">All orders</SelectItem>
+                  <SelectItem value="paid">Paid</SelectItem>
+                  <SelectItem value="unpaid">Unpaid</SelectItem>
+                  <SelectItem value="partially_paid">Partially paid</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
-            {/* Clear Filters Button */}
             {(searchQuery || selectedSuppliers.length > 0 || paymentStatus !== 'all' || filterFromDate || filterToDate) && (
               <div className="flex items-end lg:col-span-4">
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={handleClearFilters}
-                  className="w-full sm:w-auto h-9 sm:h-10 text-xs sm:text-sm"
+                  className="h-9 w-full text-xs sm:h-10 sm:w-auto sm:text-sm"
                 >
-                  <X className="mr-1 sm:mr-2 h-3 w-3 sm:h-4 sm:w-4" />
-                  Clear
+                  <X className="mr-2 h-4 w-4" />
+                  Clear filters
                 </Button>
               </div>
             )}
           </div>
 
-          {/* Results Count */}
           {(searchQuery || selectedSuppliers.length > 0 || paymentStatus !== 'all' || filterFromDate || filterToDate) && (
             <div className="mt-3 sm:mt-4">
-              <p className="text-xs sm:text-sm text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 Showing {filteredPOs.length} of {pos.length} purchase orders
               </p>
             </div>
@@ -532,93 +618,147 @@ export default function PurchaseOrderListPage() {
         </CardContent>
       </Card>
 
-      {/* Purchase Orders Table */}
-      <Card>
-        <CardHeader className="px-4 sm:px-6 py-4 sm:py-6">
-          <CardTitle className="text-lg sm:text-xl">All Purchase Orders</CardTitle>
+      <Card className="overflow-hidden">
+        <CardHeader className="border-b px-4 py-4 sm:px-6">
+          <CardTitle className="text-lg">Purchase order register</CardTitle>
+          <CardDescription>
+            Showing {filteredPOs.length} {filteredPOs.length === 1 ? 'purchase order' : 'purchase orders'}
+            {paymentStatus !== 'all' ? ` · ${paymentStatus.replace('_', ' ')}` : ''}
+          </CardDescription>
         </CardHeader>
-        <CardContent className="px-4 sm:px-6 pb-4 sm:pb-6">
+        <CardContent className="p-4 sm:p-5">
           {filteredPOs.length === 0 ? (
-            <div className="text-center py-8">
-              <p className="text-sm sm:text-base text-muted-foreground mb-4">
-                {pos.length === 0 ? 'No purchase orders created yet' : 'No purchase orders match your search criteria'}
+            <div className="rounded-xl border border-dashed py-12 text-center">
+              <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                <FileText className="h-6 w-6 text-muted-foreground" />
+              </span>
+              <p className="mb-1 text-sm font-semibold">
+                {pos.length === 0 ? 'No purchase orders created yet' : 'No purchase orders match your filters'}
+              </p>
+              <p className="mb-4 text-sm text-muted-foreground">
+                {pos.length === 0 ? 'Create your first order to start tracking purchases.' : 'Try adjusting your search or filters.'}
               </p>
               {pos.length === 0 ? (
-                <Button onClick={() => navigate('/purchase-orders/create')} className="w-full sm:w-auto">
-                  Create Your First Purchase Order
+                <Button onClick={() => navigate('/purchase-orders/create')} className="rounded-lg bg-amber-400 font-semibold text-slate-950 hover:bg-amber-300">
+                  <Plus className="h-4 w-4" /> Create your first purchase order
                 </Button>
               ) : (
-                <Button onClick={handleClearFilters} variant="outline" className="w-full sm:w-auto">
-                  Clear Filters
+                <Button onClick={handleClearFilters} variant="outline">
+                  Clear filters
                 </Button>
               )}
             </div>
           ) : (
-            <div className="rounded-md border overflow-x-auto -mx-4 sm:mx-0">
+            <div className="overflow-x-auto rounded-lg border">
               <Table>
                 <TableHeader>
-                  <TableRow>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">PO No</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Invoice No</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Date</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Supplier Name</TableHead>
-                    <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">CGST</TableHead>
-                    <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">SGST</TableHead>
-                    <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">IGST</TableHead>
-                    <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">Total Amount</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Payment Status</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Paid Date</TableHead>
-                    <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">Actions</TableHead>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="whitespace-nowrap">PO number</TableHead>
+                    <TableHead className="whitespace-nowrap">Invoice</TableHead>
+                    <TableHead className="whitespace-nowrap">Date</TableHead>
+                    <TableHead className="whitespace-nowrap">Supplier</TableHead>
+                    <TableHead className="whitespace-nowrap text-right">Amount</TableHead>
+                    <TableHead className="whitespace-nowrap text-right">GST</TableHead>
+                    <TableHead className="whitespace-nowrap">Payment status</TableHead>
+                    <TableHead className="whitespace-nowrap">Paid date</TableHead>
+                    <TableHead className="whitespace-nowrap text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {filteredPOs.map((po) => (
-                    <TableRow key={po.id}>
-                      <TableCell className="font-medium whitespace-nowrap text-xs sm:text-sm">{po.po_no}</TableCell>
-                      <TableCell className="whitespace-nowrap text-xs sm:text-sm">{po.invoice_no || '-'}</TableCell>
-                      <TableCell className="whitespace-nowrap text-xs sm:text-sm">{new Date(po.po_date).toLocaleDateString()}</TableCell>
-                      <TableCell className="whitespace-nowrap text-xs sm:text-sm">{po.supplier_name}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm">₹{Number(po.total_cgst || 0).toFixed(2)}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm">₹{Number(po.total_sgst || 0).toFixed(2)}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm">₹{Number(po.total_igst || 0).toFixed(2)}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm font-medium">₹{po.grand_total.toFixed(2)}</TableCell>
+                    <TableRow key={po.id} className="transition-colors hover:bg-muted/30">
+                      <TableCell className="whitespace-nowrap">
+                        <button
+                          type="button"
+                          className="font-semibold text-primary hover:underline"
+                          onClick={() => navigate(`/purchase-orders/${po.id}`)}
+                        >
+                          {po.po_no}
+                        </button>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{po.invoice_no || '-'}</TableCell>
+                      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{new Date(po.po_date).toLocaleDateString('en-IN')}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-100 text-[11px] font-bold text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+                            {po.supplier_name.slice(0, 2).toUpperCase()}
+                          </span>
+                          <span className="font-medium">{po.supplier_name}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-right">
+                        <span className="font-semibold">{formatCurrency(Number(po.grand_total || 0))}</span>
+                        {po.payment_status === 'partially_paid' && (
+                          <span className="mt-1 block text-[11px] font-normal text-muted-foreground">
+                            {formatCurrency(Number(po.amount_paid || 0))} paid · {formatCurrency(Math.max(0, Number(po.grand_total || 0) - Number(po.amount_paid || 0)))} due
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-right text-sm text-muted-foreground">
+                        {formatCurrency(Number(po.total_cgst || 0) + Number(po.total_sgst || 0) + Number(po.total_igst || 0))}
+                      </TableCell>
                       <TableCell>
                         <Select
                           value={po.payment_status || 'unpaid'}
                           onValueChange={(value) => handlePaymentStatusChange(po.id, value as 'paid' | 'unpaid')}
                         >
-                          <SelectTrigger className="w-24 sm:w-28 h-8 sm:h-10 text-xs sm:text-sm">
+                          <SelectTrigger className={`h-9 w-32 text-xs ${
+                            po.payment_status === 'paid'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
+                              : po.payment_status === 'partially_paid'
+                                ? 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300'
+                                : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300'
+                          }`}>
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="paid">Paid</SelectItem>
-                            <SelectItem value="unpaid">Unpaid</SelectItem>
+                            <SelectItem value="paid">
+                              <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-xs text-emerald-800">Paid</Badge>
+                            </SelectItem>
+                            <SelectItem value="unpaid">
+                              <Badge variant="outline" className="border-rose-200 bg-rose-50 text-xs text-rose-800">Unpaid</Badge>
+                            </SelectItem>
+                            <SelectItem value="partially_paid" disabled>
+                              <Badge variant="outline" className="border-sky-200 bg-sky-50 text-xs text-sky-800">Partially paid · record in Ledger</Badge>
+                            </SelectItem>
                           </SelectContent>
                         </Select>
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs sm:text-sm">
+                      <TableCell className="whitespace-nowrap text-xs">
                         {po.payment_status === 'paid' ? (
                           <Input
                             type="date"
                             value={po.payment_confirmed_at?.slice(0, 10) || ''}
                             onChange={(event) => handlePaymentDateChange(po.id, event.target.value)}
-                            className="h-8 w-36 text-xs sm:text-sm"
+                            className="h-9 w-36 text-xs"
                             aria-label={`Paid date for purchase order ${po.po_no}`}
                           />
+                        ) : po.payment_status === 'partially_paid' && po.payment_confirmed_at ? (
+                          new Date(`${po.payment_confirmed_at.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN')
                         ) : '-'}
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">
-                        <Button 
-                          variant="outline" 
-                          size="sm" 
+                        <Button
+                          variant="outline"
+                          size="sm"
                           onClick={() => navigate(`/purchase-orders/${po.id}`)}
-                          className="h-8 sm:h-9 text-xs sm:text-sm px-2 sm:px-3"
+                          className="h-9 rounded-lg px-3 text-xs"
                         >
                           View
                         </Button>
                       </TableCell>
                     </TableRow>
                   ))}
+                  <TableRow className="border-t-2 bg-muted/30 font-bold">
+                    <TableCell colSpan={4}>TOTAL ({filteredPOs.length} orders)</TableCell>
+                    <TableCell className="whitespace-nowrap text-right">
+                      {formatCurrency(filteredPOs.reduce((sum, po) => sum + Number(po.grand_total || 0), 0))}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-right">
+                      {formatCurrency(filteredPOs.reduce((sum, po) => sum + Number(po.total_cgst || 0) + Number(po.total_sgst || 0) + Number(po.total_igst || 0), 0))}
+                    </TableCell>
+                    <TableCell colSpan={3} />
+                  </TableRow>
                 </TableBody>
               </Table>
             </div>

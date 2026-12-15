@@ -34,6 +34,7 @@ export default function WorkTrackingPage() {
       jobs_completed: 0,
       notes: '',
       work_order_id: '',
+      work_order_item_id: '',
       setup_number: null,
       quantity_completed: 0,
     },
@@ -79,6 +80,10 @@ export default function WorkTrackingPage() {
 
   const onSubmit = async (data: WorkLogForm) => {
     try {
+      if (data.work_order_id && !data.work_order_item_id) {
+        toast.error('Select a work order item');
+        return;
+      }
       if (editingLog) {
         await updateWorkLog(editingLog.id, data);
         toast.success('Work log updated successfully');
@@ -103,6 +108,8 @@ export default function WorkTrackingPage() {
     const linkedOrder = workOrders.find(wo => wo.id === log.work_order_id);
     if (linkedOrder) {
       setSelectedWorkOrder(linkedOrder);
+    } else {
+      setSelectedWorkOrder(null);
     }
     
     form.reset({
@@ -113,6 +120,7 @@ export default function WorkTrackingPage() {
       jobs_completed: log.jobs_completed,
       notes: log.notes || '',
       work_order_id: log.work_order_id || '',
+      work_order_item_id: log.work_order_item_id || '',
       setup_number: log.setup_number || null,
       quantity_completed: log.quantity_completed || 0,
     });
@@ -123,6 +131,7 @@ export default function WorkTrackingPage() {
     if (workOrderId === 'none') {
       setSelectedWorkOrder(null);
       form.setValue('work_order_id', '');
+      form.setValue('work_order_item_id', '');
       form.setValue('setup_number', null);
       return;
     }
@@ -132,10 +141,12 @@ export default function WorkTrackingPage() {
       setSelectedWorkOrder(workOrder);
       form.setValue('company_name', workOrder.company_name);
       form.setValue('work_order_id', workOrderId);
+      form.setValue('work_order_item_id', workOrder.items?.[0]?.id || '');
       form.setValue('setup_number', workOrder.setup_count > 0 ? 1 : null);
     } else {
       setSelectedWorkOrder(null);
       form.setValue('work_order_id', '');
+      form.setValue('work_order_item_id', '');
       form.setValue('setup_number', null);
     }
   };
@@ -150,6 +161,7 @@ export default function WorkTrackingPage() {
       jobs_completed: 0,
       notes: '',
       work_order_id: '',
+      work_order_item_id: '',
       setup_number: null,
       quantity_completed: 0,
     });
@@ -169,6 +181,10 @@ export default function WorkTrackingPage() {
       toast.error(error.message || 'Failed to delete work log');
     }
   };
+
+  const selectedWorkOrderItem = selectedWorkOrder?.items?.find(
+    (item) => item.id === form.watch('work_order_item_id'),
+  );
 
   if (loading) {
     return (
@@ -264,7 +280,7 @@ export default function WorkTrackingPage() {
                           <SelectItem value="none">None</SelectItem>
                           {workOrders.map((order) => (
                             <SelectItem key={order.id} value={order.id} className="max-w-[min(30rem,calc(100vw-4rem))] truncate">
-                              {order.work_order_number} - {order.company_name} ({order.job_name || 'No job name'})
+                              {order.work_order_number} - {order.company_name} ({order.items?.map((item) => item.item_name).join(', ') || order.job_name || 'No items'})
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -273,6 +289,34 @@ export default function WorkTrackingPage() {
                     </FormItem>
                   )}
                 />
+
+                {selectedWorkOrder && (
+                  <FormField
+                    control={form.control}
+                    name="work_order_item_id"
+                    rules={{ required: 'Select a work order item' }}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Work Order Item *</FormLabel>
+                        <Select value={field.value} onValueChange={field.onChange}>
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select item" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {(selectedWorkOrder.items || []).map((item) => (
+                              <SelectItem key={item.id} value={item.id}>
+                                {item.item_name} · Ordered {item.quantity_ordered} · Pending {item.quantity_pending}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
 
                 {/* Work Order Details Card */}
                 {selectedWorkOrder && (
@@ -290,17 +334,17 @@ export default function WorkTrackingPage() {
                           <p className="font-medium">{selectedWorkOrder.work_order_number}</p>
                         </div>
                         <div>
-                          <span className="text-muted-foreground">Job Name:</span>
-                          <p className="font-medium">{selectedWorkOrder.job_name || 'N/A'}</p>
+                          <span className="text-muted-foreground">Selected Item:</span>
+                          <p className="font-medium">{selectedWorkOrderItem?.item_name || 'Select an item'}</p>
                         </div>
                         <div>
                           <span className="text-muted-foreground">Quantity Ordered:</span>
-                          <p className="font-medium">{selectedWorkOrder.quantity_ordered}</p>
+                          <p className="font-medium">{selectedWorkOrderItem?.quantity_ordered ?? '-'}</p>
                         </div>
                         <div>
                           <span className="text-muted-foreground">Pending:</span>
                           <p className="font-medium text-primary">
-                            {(selectedWorkOrder as any).quantity_pending || selectedWorkOrder.outstanding_quantity}
+                            {selectedWorkOrderItem?.quantity_pending ?? '-'}
                           </p>
                         </div>
                         <div>
@@ -311,7 +355,7 @@ export default function WorkTrackingPage() {
                         </div>
                         <div>
                           <span className="text-muted-foreground">Rate:</span>
-                          <p className="font-medium">₹{selectedWorkOrder.rate_per_piece}/piece</p>
+                          <p className="font-medium">₹{selectedWorkOrderItem?.rate_per_piece ?? '-'}/piece</p>
                         </div>
                         <div>
                           <span className="text-muted-foreground">Status:</span>
@@ -540,6 +584,7 @@ export default function WorkTrackingPage() {
                     <TableHead className="whitespace-nowrap text-xs sm:text-sm">Date</TableHead>
                     <TableHead className="whitespace-nowrap text-xs sm:text-sm">Work Type</TableHead>
                     <TableHead className="whitespace-nowrap text-xs sm:text-sm">Company Name</TableHead>
+                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Work Order Item</TableHead>
                     <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">Machine Hours</TableHead>
                     <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">Jobs Completed</TableHead>
                     <TableHead className="whitespace-nowrap text-xs sm:text-sm">Notes</TableHead>
@@ -561,6 +606,10 @@ export default function WorkTrackingPage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs sm:text-sm">{log.company_name}</TableCell>
+                      <TableCell className="whitespace-nowrap text-xs sm:text-sm">
+                        {workOrders.find((order) => order.id === log.work_order_id)?.items
+                          ?.find((item) => item.id === log.work_order_item_id)?.item_name || '-'}
+                      </TableCell>
                       <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm">{log.machine_hours ? log.machine_hours.toFixed(1) : '0.0'}h / 24h</TableCell>
                       <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm">{log.jobs_completed}</TableCell>
                       <TableCell className="max-w-xs truncate whitespace-nowrap text-xs sm:text-sm">{log.notes || '-'}</TableCell>

@@ -246,29 +246,41 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
       const challan = isEdit && id ? await updateChallan(id, data) : await createChallan(data);
       if (!isEdit) {
         try {
-          for (const [rowIndex, sourceMovementId] of Object.entries(outwardSourceByRow)) {
-            const sourceMovement = availableJobOrders.find((movement) => movement.id === sourceMovementId);
-            const challanItem = data.items[Number(rowIndex)];
-            if (!sourceMovement || !challanItem) continue;
+          for (const [rowIndex, challanItem] of data.items.entries()) {
+            const sourceMovementId = outwardSourceByRow[rowIndex];
+            const sourceMovement = sourceMovementId
+              ? availableJobOrders.find((movement) => movement.id === sourceMovementId)
+              : undefined;
+            if (sourceMovementId && !sourceMovement) {
+              throw new Error(`The linked inventory item for ${challanItem.item_name} is no longer available`);
+            }
             const quantity = Number(challanItem.quantity);
-            if (quantity > Number(sourceMovement.quantity)) {
+            if (sourceMovement && quantity > Number(sourceMovement.quantity)) {
               throw new Error(`${sourceMovement.item_name} quantity exceeds the available quantity (${sourceMovement.quantity})`);
             }
+            const inventoryCategory = sourceMovement?.inventory_category
+              || (data.purpose === 'sales'
+                ? 'sales'
+                : data.purpose === 'job_work' || data.purpose === 'return_after_job_work'
+                  ? 'job_work'
+                  : 'other');
             await createMaterialInventoryMovement({
               movement_type: 'out',
+              inventory_category: inventoryCategory,
               movement_date: data.challan_date,
-              item_name: sourceMovement.item_name,
-              hsn_code: sourceMovement.hsn_code || '',
+              document_date: data.challan_date,
+              item_name: sourceMovement?.item_name || challanItem.item_name,
+              hsn_code: sourceMovement?.hsn_code || challanItem.hsn_code || '',
               quantity,
-              unit: challanItem.unit || sourceMovement.unit || 'Nos',
-              unit_price: Number(sourceMovement.unit_price || 0),
-              party_name: sourceMovement.party_name || data.party_name,
+              unit: challanItem.unit || sourceMovement?.unit || 'Nos',
+              unit_price: Number(sourceMovement?.unit_price || 0),
+              party_name: sourceMovement?.party_name || data.party_name,
               document_number: challan.challan_no,
-              purchase_order_number: sourceMovement.purchase_order_number || '',
-              item_description: sourceMovement.item_description || '',
+              purchase_order_number: sourceMovement?.purchase_order_number || '',
+              item_description: sourceMovement?.item_description || challanItem.description || '',
               document_type: 'delivery_challan',
               notes: `Outward from delivery challan ${challan.challan_no}`,
-              source_inward_id: sourceMovement.id,
+              ...(sourceMovement ? { source_inward_id: sourceMovement.id } : {}),
             }, { source: 'challan', documentId: challan.id });
           }
         } catch (outwardError: any) {
@@ -309,7 +321,14 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
             <Button 
               variant="link" 
               className="p-0 h-auto ml-1 text-orange-600 hover:text-orange-700"
-              onClick={() => navigate('/subscription')}
+              onClick={() =>
+                navigate('/help', {
+                  state: {
+                    subject: 'Premium access request',
+                    message: 'I would like to request premium access for Delivery Challan. Please contact me with the next steps.',
+                  },
+                })
+              }
             >
               Upgrade now
             </Button> to unlock this feature.
@@ -321,8 +340,8 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold">Create Delivery Challan</h1>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-2xl font-bold sm:text-3xl">Create Delivery Challan</h1>
         <Button variant="outline" onClick={() => navigate('/delivery-challans')}>
           Cancel
         </Button>
@@ -511,6 +530,9 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              <p className="rounded-md bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
+                Every item on this delivery challan is recorded as inventory outward when the challan is created.
+              </p>
               {jobChallanNumbers.length > 0 && (
                 <div className="space-y-3 rounded-md border p-4">
                   <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
@@ -570,20 +592,21 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                   )}
                 </div>
               )}
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-[200px]">Item Name</TableHead>
-                    <TableHead className="w-[250px]">Description</TableHead>
-                    <TableHead className="w-[120px]">HSN/SAC</TableHead>
-                    <TableHead className="w-[100px]">Quantity</TableHead>
-                    <TableHead className="w-[100px]">Unit</TableHead>
-                    <TableHead className="w-[80px]"></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {fields.map((field, index) => (
-                    <TableRow key={field.id}>
+              <div className="overflow-x-auto">
+                <Table className="min-w-[760px]">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[200px]">Item Name</TableHead>
+                      <TableHead className="w-[250px]">Description</TableHead>
+                      <TableHead className="w-[120px]">HSN/SAC</TableHead>
+                      <TableHead className="w-[100px]">Quantity</TableHead>
+                      <TableHead className="w-[100px]">Unit</TableHead>
+                      <TableHead className="w-[80px]"></TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {fields.map((field, index) => (
+                      <TableRow key={field.id}>
                       <TableCell>
                         <FormField
                           control={form.control}
@@ -728,14 +751,15 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                           </Button>
                         )}
                       </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
             </CardContent>
           </Card>
 
-          <div className="flex justify-end gap-4">
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end sm:gap-4">
             <Button type="button" variant="outline" onClick={() => navigate('/delivery-challans')}>
               Cancel
             </Button>

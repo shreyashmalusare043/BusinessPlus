@@ -1,40 +1,42 @@
-import { supabase } from './supabase';
-import { createWorkOrder } from './workOrder';
 import type {
-  Profile,
-  Company,
-  Bill,
-  BillWithItems,
-  BillItem,
-  PurchaseOrder,
-  PurchaseOrderWithItems,
-  PurchaseOrderItem,
-  StockItem,
-  MaterialInventoryMovement,
-  MaterialInventoryMovementForm,
-  InwardEntry,
-  InwardEntryForm,
   AvailableInwardItem,
-  Customer,
-  Supplier,
-  SupportTicket,
-  DeliveryChallan,
-  DeliveryChallanWithItems,
-  DeliveryChallanForm,
-  Subscription,
-  SubscriptionWithUser,
-  Transaction,
-  TransactionWithUser,
-  TransactionStatus,
-  DashboardStats,
-  ReportData,
-  CompanyForm,
+  AccountPayment,
+  AccountPaymentInput,
+  Bill,
   BillForm,
-  PurchaseOrderForm,
-  StockItemForm,
+  BillItem,
+  BillWithItems,
   CashMemo,
   CashMemoForm,
+  Company,
+  CompanyForm,
+  Customer,
+  DashboardStats,
+  DeliveryChallan,
+  DeliveryChallanForm,
+  DeliveryChallanWithItems,
+  InwardEntry,
+  InwardEntryForm,
+  MaterialInventoryMovement,
+  MaterialInventoryMovementForm,
+  Profile,
+  PurchaseOrder,
+  PurchaseOrderForm,
+  PurchaseOrderItem,
+  PurchaseOrderWithItems,
+  ReportData,
+  StockItem,
+  StockItemForm,
+  Subscription,
+  SubscriptionWithUser,
+  Supplier,
+  SupportTicket,
+  Transaction,
+  TransactionStatus,
+  TransactionWithUser,
 } from '@/types';
+import { supabase } from './supabase';
+import { createWorkOrder } from './workOrder';
 
 // ============ Profile APIs ============
 export async function getCurrentProfile(): Promise<Profile | null> {
@@ -63,6 +65,15 @@ export async function updateUserRole(userId: string, role: 'user' | 'admin'): Pr
     .from('profiles')
     .update({ role })
     .eq('id', userId);
+
+  if (error) throw error;
+}
+
+export async function setAdminPremiumAccess(userId: string, enabled: boolean): Promise<void> {
+  const { error } = await supabase.rpc('set_admin_premium_access', {
+    p_user_id: userId,
+    p_enabled: enabled,
+  });
 
   if (error) throw error;
 }
@@ -354,6 +365,7 @@ export async function createBill(billData: BillForm): Promise<Bill> {
       delivery_challan_date: billData.delivery_challan_date || null,
       gst_type: billData.gst_type,
       payment_status: billData.payment_status || 'pending',
+      amount_paid: billData.payment_status === 'paid' ? grandTotal : 0,
       payment_reminder: billData.payment_reminder || 'none',
       subtotal,
       total_cgst: totalCgst,
@@ -456,6 +468,39 @@ export async function updateBill(billId: string, billData: BillForm, oldBillItem
   const grandTotal = amountBeforeTcs + tcsAmount;
 
   // Update bill
+  const { data: existingBill, error: existingBillError } = await supabase
+    .from('bills')
+    .select('amount_paid, customer_name, payment_status, grand_total')
+    .eq('id', billId)
+    .maybeSingle();
+
+  if (existingBillError) throw existingBillError;
+  if (!existingBill) throw new Error('Bill not found');
+  const requestedPaymentStatus = billData.payment_status || existingBill.payment_status || 'pending';
+  if (requestedPaymentStatus !== existingBill.payment_status) {
+    const { data: existingAllocations, error: allocationsError } = await supabase
+      .from('account_payment_allocations')
+      .select('id')
+      .eq('bill_id', billId);
+    if (allocationsError) throw allocationsError;
+    if (existingAllocations?.length) {
+      throw new Error('This bill has recorded payments. Record any further settlement from the Ledger.');
+    }
+  }
+  if (Number(existingBill.amount_paid || 0) > 0 && billData.customer_name !== existingBill.customer_name) {
+    throw new Error('The customer cannot be changed after a payment has been recorded');
+  }
+  const amountPaid = requestedPaymentStatus === 'paid'
+    ? existingBill.payment_status === 'paid'
+      ? Number(existingBill.amount_paid ?? existingBill.grand_total)
+      : grandTotal
+    : requestedPaymentStatus === 'partially_paid'
+      ? Number(existingBill.amount_paid || 0)
+      : 0;
+  if (amountPaid > grandTotal) {
+    throw new Error('The bill total cannot be reduced below the amount already received');
+  }
+
   const { data: bill, error: billError } = await supabase
     .from('bills')
     .update({
@@ -468,7 +513,8 @@ export async function updateBill(billId: string, billData: BillForm, oldBillItem
       delivery_challan_no: billData.delivery_challan_no || null,
       delivery_challan_date: billData.delivery_challan_date || null,
       gst_type: billData.gst_type,
-      payment_status: billData.payment_status || 'pending',
+      payment_status: requestedPaymentStatus,
+      amount_paid: amountPaid,
       payment_reminder: billData.payment_reminder || 'none',
       subtotal,
       total_cgst: totalCgst,
@@ -525,6 +571,25 @@ export async function updateBillPaymentStatus(
   status: 'pending' | 'paid' | 'unpaid',
   paymentDate?: string
 ): Promise<void> {
+  const { data: bill, error: billError } = await supabase
+    .from('bills')
+    .select('grand_total, payment_status')
+    .eq('id', billId)
+    .maybeSingle();
+
+  if (billError) throw billError;
+  if (!bill) throw new Error('Bill not found');
+  if (status !== bill.payment_status) {
+    const { data: allocations, error: allocationsError } = await supabase
+      .from('account_payment_allocations')
+      .select('id')
+      .eq('bill_id', billId);
+    if (allocationsError) throw allocationsError;
+    if (allocations?.length) {
+      throw new Error('This bill has recorded payments. Manage its remaining balance from the Ledger.');
+    }
+  }
+
   const paymentConfirmedAt = status === 'paid'
     ? new Date(`${paymentDate || new Date().toISOString().slice(0, 10)}T12:00:00`).toISOString()
     : null;
@@ -533,6 +598,7 @@ export async function updateBillPaymentStatus(
     .from('bills')
     .update({
       payment_status: status,
+      amount_paid: status === 'paid' ? Number(bill.grand_total) : 0,
       payment_confirmed_at: paymentConfirmedAt,
       updated_at: new Date().toISOString(),
     })
@@ -577,7 +643,7 @@ export async function getBillsByPaymentDateRange(startDate: string, endDate: str
   const { data: bills, error: billsError } = await supabase
     .from('bills')
     .select('*')
-    .eq('payment_status', 'paid')
+    .in('payment_status', ['paid', 'partially_paid'])
     .gte('payment_confirmed_at', `${startDate}T00:00:00.000Z`)
     .lte('payment_confirmed_at', `${endDate}T23:59:59.999Z`)
     .order('payment_confirmed_at', { ascending: true });
@@ -618,6 +684,25 @@ export async function updatePurchaseOrderPaymentStatus(
   paymentStatus: 'paid' | 'unpaid',
   paymentDate?: string
 ): Promise<void> {
+  const { data: purchaseOrder, error: purchaseOrderError } = await supabase
+    .from('purchase_orders')
+    .select('grand_total, payment_status')
+    .eq('id', poId)
+    .maybeSingle();
+
+  if (purchaseOrderError) throw purchaseOrderError;
+  if (!purchaseOrder) throw new Error('Purchase order not found');
+  if (paymentStatus !== purchaseOrder.payment_status) {
+    const { data: allocations, error: allocationsError } = await supabase
+      .from('account_payment_allocations')
+      .select('id')
+      .eq('purchase_order_id', poId);
+    if (allocationsError) throw allocationsError;
+    if (allocations?.length) {
+      throw new Error('This purchase order has recorded payments. Manage its remaining balance from the Ledger.');
+    }
+  }
+
   const paymentConfirmedAt = paymentStatus === 'paid'
     ? new Date(`${paymentDate || new Date().toISOString().slice(0, 10)}T12:00:00`).toISOString()
     : null;
@@ -626,12 +711,131 @@ export async function updatePurchaseOrderPaymentStatus(
     .from('purchase_orders')
     .update({
       payment_status: paymentStatus,
+      amount_paid: paymentStatus === 'paid' ? Number(purchaseOrder.grand_total) : 0,
       payment_confirmed_at: paymentConfirmedAt,
       updated_at: new Date().toISOString(),
     })
     .eq('id', poId);
 
   if (error) throw error;
+}
+
+export async function recordAccountPayment(payment: AccountPaymentInput): Promise<string> {
+  const { data, error } = await supabase.rpc('record_account_payment', {
+    p_direction: payment.direction,
+    p_party_name: payment.party_name,
+    p_payment_date: payment.payment_date,
+    p_allocations: payment.allocations,
+    p_payment_method: payment.payment_method || null,
+    p_reference_number: payment.reference_number || null,
+    p_notes: payment.notes || null,
+  });
+
+  if (error) throw error;
+  if (typeof data !== 'string') throw new Error('Payment could not be recorded');
+  return data;
+}
+
+async function hydrateAccountPayments(
+  payments: Array<Omit<AccountPayment, 'allocations'>>,
+): Promise<AccountPayment[]> {
+  if (!payments.length) return [];
+
+  const paymentIds = payments.map((payment) => payment.id);
+  const allocations: Array<{
+    id: string;
+    payment_id: string;
+    document_number: string;
+    allocated_amount: number;
+    bill_id: string | null;
+    purchase_order_id: string | null;
+  }> = [];
+  const paymentIdBatchSize = 100;
+  const allocationPageSize = 500;
+
+  for (let batchStart = 0; batchStart < paymentIds.length; batchStart += paymentIdBatchSize) {
+    const paymentIdBatch = paymentIds.slice(batchStart, batchStart + paymentIdBatchSize);
+    let offset = 0;
+    let page: typeof allocations;
+
+    do {
+      const { data, error } = await supabase
+        .from('account_payment_allocations')
+        .select('id, payment_id, document_number, allocated_amount, bill_id, purchase_order_id')
+        .in('payment_id', paymentIdBatch)
+        .order('id')
+        .range(offset, offset + allocationPageSize - 1);
+
+      if (error) throw error;
+      page = (data || []).map((allocation) => ({
+        ...allocation,
+        allocated_amount: Number(allocation.allocated_amount),
+      }));
+      allocations.push(...page);
+      offset += page.length;
+    } while (page.length === allocationPageSize);
+  }
+
+  const allocationsByPaymentId = new Map<string, typeof allocations>();
+  allocations.forEach((allocation) => {
+    const paymentAllocations = allocationsByPaymentId.get(allocation.payment_id) || [];
+    paymentAllocations.push(allocation);
+    allocationsByPaymentId.set(allocation.payment_id, paymentAllocations);
+  });
+
+  return payments.map((payment) => ({
+    ...payment,
+    amount: Number(payment.amount),
+    allocations: (allocationsByPaymentId.get(payment.id) || []).map((allocation) => ({
+      id: allocation.id,
+      document_number: allocation.document_number,
+      allocated_amount: Number(allocation.allocated_amount),
+      bill_id: allocation.bill_id,
+      purchase_order_id: allocation.purchase_order_id,
+    })),
+  }));
+}
+
+export async function getRecentAccountPayments(limit = 20): Promise<AccountPayment[]> {
+  const { data: payments, error } = await supabase
+    .from('account_payments')
+    .select('*')
+    .order('payment_date', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error) throw error;
+  if (!payments?.length) return [];
+
+  return hydrateAccountPayments(payments);
+}
+
+export async function getAccountPaymentsForParty(
+  partyName: string,
+  direction: AccountPayment['direction'],
+): Promise<AccountPayment[]> {
+  const pageSize = 500;
+  const payments: Array<Omit<AccountPayment, 'allocations'>> = [];
+  let offset = 0;
+  let page: typeof payments;
+
+  do {
+    const { data, error } = await supabase
+      .from('account_payments')
+      .select('*')
+      .eq('party_name', partyName)
+      .eq('direction', direction)
+      .order('payment_date')
+      .order('created_at')
+      .range(offset, offset + pageSize - 1);
+
+    if (error) throw error;
+    page = data || [];
+    payments.push(...page);
+    offset += page.length;
+  } while (page.length === pageSize);
+
+  return hydrateAccountPayments(payments);
 }
 
 export async function getRecentPurchaseOrders(limit = 5): Promise<PurchaseOrder[]> {
@@ -753,6 +957,9 @@ export async function getNextPONo(): Promise<string> {
 }
 
 export async function createPurchaseOrder(poData: PurchaseOrderForm): Promise<PurchaseOrder> {
+  const invoiceNumber = poData.invoice_no.trim();
+  if (!invoiceNumber) throw new Error('Supplier invoice number is required');
+
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error('User not authenticated');
 
@@ -801,7 +1008,7 @@ export async function createPurchaseOrder(poData: PurchaseOrderForm): Promise<Pu
     .insert({
       user_id: userId,
       po_no: poNo,
-      invoice_no: poData.invoice_no || null,
+      invoice_no: invoiceNumber,
       po_date: poData.po_date,
       supplier_name: poData.supplier_name,
       supplier_contact: poData.supplier_contact || null,
@@ -811,6 +1018,7 @@ export async function createPurchaseOrder(poData: PurchaseOrderForm): Promise<Pu
       classification: poData.classification,
       status: 'pending',
       payment_status: poData.payment_status,
+      amount_paid: poData.payment_status === 'paid' ? grandTotal : 0,
       payment_confirmed_at: poData.payment_status === 'paid'
         ? new Date(`${poData.po_date}T12:00:00`).toISOString()
         : null,
@@ -841,6 +1049,7 @@ export async function createPurchaseOrder(poData: PurchaseOrderForm): Promise<Pu
     for (const item of poData.items) {
       await createMaterialInventoryMovement({
         movement_type: 'in',
+        inventory_category: 'purchase',
         movement_date: poData.po_date,
         item_name: item.item_name,
         hsn_code: item.hsn_code,
@@ -851,7 +1060,7 @@ export async function createPurchaseOrder(poData: PurchaseOrderForm): Promise<Pu
         document_number: poNo,
         purchase_order_number: poNo,
         document_type: 'purchase_order',
-        notes: poData.invoice_no ? `Invoice: ${poData.invoice_no}` : '',
+        notes: `Invoice: ${invoiceNumber}`,
       }, { source: 'purchase_order', documentId: po.id });
     }
   } else if (poData.classification === 'expense') {
@@ -908,6 +1117,9 @@ export async function getPurchaseOrdersByDateRange(startDate: string, endDate: s
 }
 
 export async function updatePurchaseOrder(poId: string, poData: PurchaseOrderForm): Promise<PurchaseOrder> {
+  const invoiceNumber = poData.invoice_no.trim();
+  if (!invoiceNumber) throw new Error('Supplier invoice number is required');
+
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error('User not authenticated');
 
@@ -948,11 +1160,28 @@ export async function updatePurchaseOrder(poId: string, poData: PurchaseOrderFor
 
   const grandTotal = subtotal + totalCgst + totalSgst + totalIgst;
 
+  const { data: existingPurchaseOrder, error: existingPurchaseOrderError } = await supabase
+    .from('purchase_orders')
+    .select('supplier_name, amount_paid, payment_status')
+    .eq('id', poId)
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (existingPurchaseOrderError) throw existingPurchaseOrderError;
+  if (!existingPurchaseOrder) throw new Error('Purchase order not found');
+  const amountPaid = Number(existingPurchaseOrder.amount_paid || 0);
+  if (amountPaid > 0 && poData.supplier_name !== existingPurchaseOrder.supplier_name) {
+    throw new Error('The supplier cannot be changed after a payment has been recorded');
+  }
+  if (amountPaid > grandTotal) {
+    throw new Error('The purchase order total cannot be reduced below the amount already paid');
+  }
+
   // Update purchase order - set status to 'revised' when updating
   const { data: po, error: poError } = await supabase
     .from('purchase_orders')
     .update({
-      invoice_no: poData.invoice_no || null,
+      invoice_no: invoiceNumber,
       po_date: poData.po_date,
       supplier_name: poData.supplier_name,
       supplier_contact: poData.supplier_contact || null,
@@ -961,6 +1190,8 @@ export async function updatePurchaseOrder(poId: string, poData: PurchaseOrderFor
       gst_type: poData.gst_type,
       classification: poData.classification,
       status: 'revised',
+      payment_status: amountPaid >= grandTotal ? 'paid' : amountPaid > 0 ? 'partially_paid' : existingPurchaseOrder.payment_status,
+      amount_paid: amountPaid,
       subtotal,
       total_cgst: totalCgst,
       total_sgst: totalSgst,
@@ -1163,12 +1394,15 @@ export async function createMaterialInventoryMovement(
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error('User not authenticated');
   if (movementData.quantity <= 0) throw new Error('Quantity must be greater than zero');
+  const inventoryCategory = movementData.inventory_category
+    || (movementData.movement_type === 'in' ? 'purchase' : 'sales');
 
   const { data, error } = await supabase
     .from('material_inventory_movements')
     .insert({
       user_id: userId,
       ...movementData,
+      inventory_category: inventoryCategory,
       document_date: movementData.document_date || null,
       purchase_order_date: movementData.purchase_order_date || null,
       eway_bill_date: movementData.eway_bill_date || null,
@@ -1189,7 +1423,12 @@ export async function createMaterialInventoryMovement(
 
   if (error) throw error;
 
-  if (movementData.movement_type === 'in' && movementData.party_name && movementData.item_name) {
+  if (
+    inventoryCategory === 'job_work' &&
+    movementData.movement_type === 'in' &&
+    movementData.party_name &&
+    movementData.item_name
+  ) {
     const { data: customer } = await supabase
       .from('customers')
       .select('id')
@@ -1209,7 +1448,6 @@ export async function createMaterialInventoryMovement(
       status: 'pending',
       notes: [
         'Auto-created from Material Inventory',
-        movementData.purchase_order_number ? `P.O. No.: ${movementData.purchase_order_number}` : '',
         movementData.document_number ? `Document No.: ${movementData.document_number}` : '',
       ].filter(Boolean).join(' | '),
     });
@@ -1241,6 +1479,7 @@ export async function updateMaterialInventoryMovement(
     .from('material_inventory_movements')
     .update({
       ...movementData,
+      inventory_category: movementData.inventory_category || (movementData.movement_type === 'in' ? 'purchase' : 'sales'),
       document_date: movementData.document_date || null,
       purchase_order_date: movementData.purchase_order_date || null,
       eway_bill_date: movementData.eway_bill_date || null,
@@ -1669,12 +1908,17 @@ export async function getWorkLogsByDateRange(startDate: string, endDate: string)
 export async function createWorkLog(logData: any): Promise<any> {
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error('User not authenticated');
+  if (logData.work_order_id && !logData.work_order_item_id) {
+    throw new Error('Select a work order item before recording progress');
+  }
 
   const { data, error } = await supabase
     .from('work_logs')
     .insert({
       user_id: userId,
       ...logData,
+      work_order_id: logData.work_order_id || null,
+      work_order_item_id: logData.work_order_item_id || null,
     })
     .select()
     .single();
@@ -1684,9 +1928,18 @@ export async function createWorkLog(logData: any): Promise<any> {
 }
 
 export async function updateWorkLog(logId: string, logData: any): Promise<any> {
+  if (logData.work_order_id && !logData.work_order_item_id) {
+    throw new Error('Select a work order item before recording progress');
+  }
+
   const { data, error } = await supabase
     .from('work_logs')
-    .update({ ...logData, updated_at: new Date().toISOString() })
+    .update({
+      ...logData,
+      work_order_id: logData.work_order_id || null,
+      work_order_item_id: logData.work_order_item_id || null,
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', logId)
     .select()
     .single();
@@ -1727,6 +1980,38 @@ export async function getWorkSummary(startDate: string, endDate: string): Promis
 
 // ==================== CUSTOMERS ====================
 
+async function ensureUniquePartyGstNumber(
+  gstNumber: string | null,
+  userId: string,
+  partyType: 'customers' | 'suppliers',
+  excludedId?: string,
+): Promise<string | null> {
+  const normalizedGstNumber = gstNumber?.trim().toUpperCase() || null;
+  if (!normalizedGstNumber) return null;
+
+  const [customersResult, suppliersResult] = await Promise.all([
+    supabase.from('customers').select('id, gst_number').eq('user_id', userId),
+    supabase.from('suppliers').select('id, gst_number').eq('user_id', userId),
+  ]);
+  if (customersResult.error) throw customersResult.error;
+  if (suppliersResult.error) throw suppliersResult.error;
+
+  const customerHasDuplicate = (customersResult.data || []).some((customer) =>
+    !(partyType === 'customers' && customer.id === excludedId) &&
+    customer.gst_number?.trim().toUpperCase() === normalizedGstNumber
+  );
+  const supplierHasDuplicate = (suppliersResult.data || []).some((supplier) =>
+    !(partyType === 'suppliers' && supplier.id === excludedId) &&
+    supplier.gst_number?.trim().toUpperCase() === normalizedGstNumber
+  );
+
+  if (customerHasDuplicate || supplierHasDuplicate) {
+    throw new Error('This GST number is already registered to another customer or supplier');
+  }
+
+  return normalizedGstNumber;
+}
+
 export async function getMyCustomers(): Promise<Customer[]> {
   const { data, error } = await supabase
     .from('customers')
@@ -1752,12 +2037,14 @@ export async function getCustomerById(customerId: string): Promise<Customer> {
 export async function createCustomer(customerData: Omit<Customer, 'id' | 'user_id' | 'created_at' | 'updated_at'>): Promise<Customer> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Not authenticated');
+  const gstNumber = await ensureUniquePartyGstNumber(customerData.gst_number, user.id, 'customers');
 
   const { data, error } = await supabase
     .from('customers')
     .insert({
       user_id: user.id,
       ...customerData,
+      gst_number: gstNumber,
     })
     .select()
     .single();
@@ -1767,9 +2054,16 @@ export async function createCustomer(customerData: Omit<Customer, 'id' | 'user_i
 }
 
 export async function updateCustomer(customerId: string, customerData: Partial<Customer>): Promise<Customer> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Not authenticated');
+  const updateData = { ...customerData };
+  if ('gst_number' in customerData) {
+    updateData.gst_number = await ensureUniquePartyGstNumber(customerData.gst_number ?? null, user.id, 'customers', customerId);
+  }
+
   const { data, error } = await supabase
     .from('customers')
-    .update({ ...customerData, updated_at: new Date().toISOString() })
+    .update({ ...updateData, updated_at: new Date().toISOString() })
     .eq('id', customerId)
     .select()
     .single();
@@ -1810,12 +2104,14 @@ export async function getSupplierById(supplierId: string): Promise<Supplier> {
 export async function createSupplier(supplierData: Omit<Supplier, 'id' | 'user_id' | 'created_at' | 'updated_at'>): Promise<Supplier> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Not authenticated');
+  const gstNumber = await ensureUniquePartyGstNumber(supplierData.gst_number, user.id, 'suppliers');
 
   const { data, error } = await supabase
     .from('suppliers')
     .insert({
       user_id: user.id,
       ...supplierData,
+      gst_number: gstNumber,
     })
     .select()
     .single();
@@ -1825,9 +2121,16 @@ export async function createSupplier(supplierData: Omit<Supplier, 'id' | 'user_i
 }
 
 export async function updateSupplier(supplierId: string, supplierData: Partial<Supplier>): Promise<Supplier> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Not authenticated');
+  const updateData = { ...supplierData };
+  if ('gst_number' in supplierData) {
+    updateData.gst_number = await ensureUniquePartyGstNumber(supplierData.gst_number ?? null, user.id, 'suppliers', supplierId);
+  }
+
   const { data, error } = await supabase
     .from('suppliers')
-    .update({ ...supplierData, updated_at: new Date().toISOString() })
+    .update({ ...updateData, updated_at: new Date().toISOString() })
     .eq('id', supplierId)
     .select()
     .single();
@@ -2245,7 +2548,7 @@ export async function checkSubscriptionStatus(): Promise<boolean> {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('role, subscription_plan, subscription_status, subscription_end_date')
+    .select('role, subscription_plan, subscription_status, subscription_end_date, admin_premium_access')
     .eq('id', user.id)
     .maybeSingle();
 
@@ -2253,6 +2556,8 @@ export async function checkSubscriptionStatus(): Promise<boolean> {
 
   // Admin always has premium access
   if (profile.role === 'admin') return true;
+
+  if (profile.admin_premium_access) return true;
 
   // Check if subscription is active and not expired
   if (profile.subscription_plan !== 'free' && profile.subscription_status === 'active') {

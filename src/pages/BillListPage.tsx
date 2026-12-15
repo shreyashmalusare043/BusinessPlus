@@ -1,11 +1,12 @@
-import { ChevronDown, Download, Plus, Search, X } from 'lucide-react';
+import { ChevronDown, CircleDollarSign, Clock3, Download, FileText, Plus, Search, WalletCards, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -25,8 +26,11 @@ interface BillListFilters {
   selectedCompanies: string[];
   filterFromDate: string;
   filterToDate: string;
-  filterPaymentStatus: 'all' | 'paid' | 'pending' | 'unpaid';
+  filterPaymentStatus: 'all' | 'paid' | 'pending' | 'unpaid' | 'partially_paid';
 }
+
+const formatCurrency = (amount: number) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount);
 
 function getStoredBillFilters(storageKey: string): BillListFilters {
   const defaultFilters: BillListFilters = {
@@ -51,7 +55,7 @@ function getStoredBillFilters(storageKey: string): BillListFilters {
         : defaultFilters.selectedCompanies,
       filterFromDate: typeof filters.filterFromDate === 'string' ? filters.filterFromDate : defaultFilters.filterFromDate,
       filterToDate: typeof filters.filterToDate === 'string' ? filters.filterToDate : defaultFilters.filterToDate,
-      filterPaymentStatus: ['all', 'paid', 'pending', 'unpaid'].includes(filters.filterPaymentStatus || '')
+      filterPaymentStatus: ['all', 'paid', 'pending', 'unpaid', 'partially_paid'].includes(filters.filterPaymentStatus || '')
         ? filters.filterPaymentStatus as BillListFilters['filterPaymentStatus']
         : defaultFilters.filterPaymentStatus,
     };
@@ -73,10 +77,10 @@ export default function BillListPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [exportCompanies, setExportCompanies] = useState<string[]>([]);
-  const [exportPaymentStatus, setExportPaymentStatus] = useState<'all' | 'paid' | 'pending' | 'unpaid'>('all');
+  const [exportPaymentStatus, setExportPaymentStatus] = useState<'all' | 'paid' | 'pending' | 'unpaid' | 'partially_paid'>('all');
   const [filterFromDate, setFilterFromDate] = useState(storedFilters.filterFromDate);
   const [filterToDate, setFilterToDate] = useState(storedFilters.filterToDate);
-  const [filterPaymentStatus, setFilterPaymentStatus] = useState<'all' | 'paid' | 'pending' | 'unpaid'>(storedFilters.filterPaymentStatus);
+  const [filterPaymentStatus, setFilterPaymentStatus] = useState<'all' | 'paid' | 'pending' | 'unpaid' | 'partially_paid'>(storedFilters.filterPaymentStatus);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState(storedFilters.searchQuery);
   const [selectedCompanies, setSelectedCompanies] = useState<string[]>(storedFilters.selectedCompanies);
@@ -153,6 +157,7 @@ export default function BillListPage() {
     if (filterFromDate) {
       filtered = filtered.filter(bill => {
         const filterDate = filterPaymentStatus === 'paid'
+            || filterPaymentStatus === 'partially_paid'
           ? bill.payment_confirmed_at?.slice(0, 10)
           : bill.bill_date;
         return Boolean(filterDate && filterDate >= filterFromDate);
@@ -161,6 +166,7 @@ export default function BillListPage() {
     if (filterToDate) {
       filtered = filtered.filter(bill => {
         const filterDate = filterPaymentStatus === 'paid'
+            || filterPaymentStatus === 'partially_paid'
           ? bill.payment_confirmed_at?.slice(0, 10)
           : bill.bill_date;
         return Boolean(filterDate && filterDate <= filterToDate);
@@ -179,6 +185,21 @@ export default function BillListPage() {
 
     return filtered;
   }, [bills, selectedCompanies, searchQuery, filterFromDate, filterToDate, filterPaymentStatus]);
+
+  const billOverview = useMemo(() => {
+    const totalBilled = bills.reduce((sum, bill) => sum + Number(bill.grand_total || 0), 0);
+    const paidAmount = bills
+      .filter((bill) => bill.payment_status === 'paid')
+      .reduce((sum, bill) => sum + Number(bill.grand_total || 0), 0);
+    const pendingAmount = totalBilled - paidAmount;
+    return {
+      totalBilled,
+      paidAmount,
+      pendingAmount,
+      paidCount: bills.filter((bill) => bill.payment_status === 'paid').length,
+      pendingCount: bills.filter((bill) => bill.payment_status !== 'paid').length,
+    };
+  }, [bills]);
 
   const handleClearFilters = () => {
     setSearchQuery('');
@@ -441,10 +462,14 @@ export default function BillListPage() {
   }
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="mx-auto w-full max-w-[1500px] space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
-        <h1 className="text-2xl sm:text-3xl font-bold">Bills</h1>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="mb-1 text-sm font-medium text-primary">Sales / Billing</p>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Bills &amp; invoices</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Track customer invoices, payments and due dates.</p>
+        </div>
         <div className="flex flex-col xs:flex-row gap-2 w-full sm:w-auto">
           <Dialog open={exportDialogOpen} onOpenChange={setExportDialogOpen}>
             <DialogTrigger asChild>
@@ -523,6 +548,7 @@ export default function BillListPage() {
                       <SelectItem value="paid">Paid Bills</SelectItem>
                       <SelectItem value="pending">Pending Bills</SelectItem>
                       <SelectItem value="unpaid">Unpaid Bills</SelectItem>
+                      <SelectItem value="partially_paid">Partially Paid Bills</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -532,7 +558,7 @@ export default function BillListPage() {
               </div>
             </DialogContent>
           </Dialog>
-          <Button onClick={() => navigate('/bills/create')} className="w-full xs:w-auto">
+          <Button onClick={() => navigate('/bills/create')} className="w-full rounded-lg bg-amber-400 font-semibold text-slate-950 hover:bg-amber-300 xs:w-auto">
             <Plus className="mr-2 h-4 w-4" />
             <span className="hidden xs:inline">Create Bill</span>
             <span className="xs:hidden">Create</span>
@@ -540,10 +566,42 @@ export default function BillListPage() {
         </div>
       </div>
 
+      <section aria-label="Billing overview" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <BillMetricCard
+          title="Total bills"
+          value={bills.length.toLocaleString('en-IN')}
+          detail={`${billOverview.pendingCount} awaiting payment`}
+          icon={<FileText className="h-5 w-5" />}
+          color="teal"
+        />
+        <BillMetricCard
+          title="Total billed"
+          value={formatCurrency(billOverview.totalBilled)}
+          detail="Value of all invoices"
+          icon={<CircleDollarSign className="h-5 w-5" />}
+          color="blue"
+        />
+        <BillMetricCard
+          title="Payments received"
+          value={formatCurrency(billOverview.paidAmount)}
+          detail={`${billOverview.paidCount} bills paid`}
+          icon={<WalletCards className="h-5 w-5" />}
+          color="pink"
+        />
+        <BillMetricCard
+          title="Pending amount"
+          value={formatCurrency(billOverview.pendingAmount)}
+          detail="Outstanding from customers"
+          icon={<Clock3 className="h-5 w-5" />}
+          color="amber"
+        />
+      </section>
+
       {/* Search and Filter Section */}
       <Card>
-        <CardHeader className="px-4 sm:px-6 py-4 sm:py-6">
-          <CardTitle className="text-lg sm:text-xl">Search & Filter</CardTitle>
+        <CardHeader className="px-4 py-4 sm:px-6">
+          <CardTitle className="text-lg">Find an invoice</CardTitle>
+          <CardDescription>Search, filter by customer, date range or payment status.</CardDescription>
         </CardHeader>
         <CardContent className="px-4 sm:px-6 pb-4 sm:pb-6">
           <button
@@ -647,6 +705,7 @@ export default function BillListPage() {
                   <SelectItem value="paid">Paid Bills</SelectItem>
                   <SelectItem value="pending">Pending Bills</SelectItem>
                   <SelectItem value="unpaid">Unpaid Bills</SelectItem>
+                  <SelectItem value="partially_paid">Partially Paid Bills</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -679,72 +738,117 @@ export default function BillListPage() {
       </Card>
 
       {/* Bills Table */}
-      <Card>
-        <CardHeader className="px-4 sm:px-6 py-4 sm:py-6">
-          <CardTitle className="text-lg sm:text-xl">All Bills</CardTitle>
+      <Card className="overflow-hidden">
+        <CardHeader className="border-b px-4 py-4 sm:px-6">
+          <CardTitle className="text-lg">Invoice register</CardTitle>
+          <CardDescription>
+            Showing {filteredBills.length} {filteredBills.length === 1 ? 'invoice' : 'invoices'}
+            {filterPaymentStatus !== 'all' ? ` · ${filterPaymentStatus}` : ''}
+          </CardDescription>
         </CardHeader>
-        <CardContent className="px-4 sm:px-6 pb-4 sm:pb-6">
+        <CardContent className="p-4 sm:p-5">
           {filteredBills.length === 0 ? (
-            <div className="text-center py-8">
-              <p className="text-sm sm:text-base text-muted-foreground mb-4">
+            <div className="rounded-xl border border-dashed py-12 text-center">
+              <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                <FileText className="h-6 w-6 text-muted-foreground" />
+              </span>
+              <p className="mb-1 text-sm font-semibold">
                 {bills.length === 0 ? 'No bills created yet' : 'No bills match your search criteria'}
               </p>
+              <p className="mb-4 text-sm text-muted-foreground">
+                {bills.length === 0 ? 'Create your first invoice to start tracking sales.' : 'Try adjusting your search or filters.'}
+              </p>
               {bills.length === 0 ? (
-                <Button onClick={() => navigate('/bills/create')} className="w-full sm:w-auto">
-                  Create Your First Bill
+                <Button onClick={() => navigate('/bills/create')} className="rounded-lg bg-amber-400 font-semibold text-slate-950 hover:bg-amber-300">
+                  <Plus className="h-4 w-4" /> Create your first bill
                 </Button>
               ) : (
-                <Button onClick={handleClearFilters} variant="outline" className="w-full sm:w-auto">
+                <Button onClick={handleClearFilters} variant="outline">
                   Clear Filters
                 </Button>
               )}
             </div>
           ) : (
-            <div className="rounded-md border overflow-x-auto -mx-4 sm:mx-0">
+            <div className="overflow-x-auto rounded-lg border">
               <Table>
                 <TableHeader>
-                  <TableRow>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Bill No</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Date</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Customer Name</TableHead>
-                    <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">Total Amount</TableHead>
-                    <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">GST Amount</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Payment Status</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Paid Date</TableHead>
-                    <TableHead className="whitespace-nowrap text-xs sm:text-sm">Payment Reminder</TableHead>
-                    <TableHead className="text-right whitespace-nowrap text-xs sm:text-sm">Actions</TableHead>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="whitespace-nowrap">Invoice</TableHead>
+                    <TableHead className="whitespace-nowrap">Date</TableHead>
+                    <TableHead className="whitespace-nowrap">Customer</TableHead>
+                    <TableHead className="whitespace-nowrap text-right">Amount</TableHead>
+                    <TableHead className="whitespace-nowrap text-right">GST</TableHead>
+                    <TableHead className="whitespace-nowrap">Payment status</TableHead>
+                    <TableHead className="whitespace-nowrap">Paid date</TableHead>
+                    <TableHead className="whitespace-nowrap">Reminder</TableHead>
+                    <TableHead className="whitespace-nowrap text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {filteredBills.map((bill) => (
-                    <TableRow key={bill.id}>
-                      <TableCell className="font-medium whitespace-nowrap text-xs sm:text-sm">{bill.bill_no}</TableCell>
-                      <TableCell className="whitespace-nowrap text-xs sm:text-sm">{new Date(bill.bill_date).toLocaleDateString()}</TableCell>
-                      <TableCell className="whitespace-nowrap text-xs sm:text-sm">{bill.customer_name}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm">₹{bill.grand_total.toFixed(2)}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm">₹{(bill.total_cgst + bill.total_sgst + bill.total_igst).toFixed(2)}</TableCell>
+                    <TableRow key={bill.id} className="transition-colors hover:bg-muted/30">
+                      <TableCell className="whitespace-nowrap">
+                        <button
+                          type="button"
+                          className="font-semibold text-primary hover:underline"
+                          onClick={() => navigate(`/bills/${bill.id}`)}
+                        >
+                          {bill.bill_no}
+                        </button>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{new Date(bill.bill_date).toLocaleDateString('en-IN')}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-100 text-[11px] font-bold text-teal-800 dark:bg-teal-950 dark:text-teal-200">
+                            {bill.customer_name.slice(0, 2).toUpperCase()}
+                          </span>
+                          <span className="font-medium">{bill.customer_name}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-right">
+                        <span className="font-semibold">{formatCurrency(Number(bill.grand_total || 0))}</span>
+                        {Number(bill.amount_paid || 0) > 0 && bill.payment_status === 'partially_paid' && (
+                          <span className="mt-1 block text-[11px] font-normal text-muted-foreground">
+                            {formatCurrency(Number(bill.amount_paid))} paid · {formatCurrency(Math.max(0, Number(bill.grand_total || 0) - Number(bill.amount_paid)))} due
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-right text-sm text-muted-foreground">{formatCurrency(Number(bill.total_cgst || 0) + Number(bill.total_sgst || 0) + Number(bill.total_igst || 0))}</TableCell>
                       <TableCell>
                         <Select
                           value={bill.payment_status}
                           onValueChange={(value) => handlePaymentStatusChange(bill.id, value as 'pending' | 'paid' | 'unpaid')}
                         >
-                          <SelectTrigger className="w-28 sm:w-32 h-8 sm:h-10 text-xs sm:text-sm">
+                          <SelectTrigger className={`h-9 w-32 text-xs ${
+                            bill.payment_status === 'paid'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
+                              : bill.payment_status === 'pending'
+                                ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300'
+                                : bill.payment_status === 'partially_paid'
+                                  ? 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300'
+                                : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300'
+                          }`}>
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="pending">
-                              <Badge variant="outline" className="bg-yellow-100 text-yellow-800 border-yellow-300 text-xs">
+                              <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800 text-xs">
                                 Pending
                               </Badge>
                             </SelectItem>
                             <SelectItem value="paid">
-                              <Badge variant="outline" className="bg-green-100 text-green-800 border-green-300 text-xs">
+                              <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-800 text-xs">
                                 Paid
                               </Badge>
                             </SelectItem>
                             <SelectItem value="unpaid">
-                              <Badge variant="outline" className="bg-red-100 text-red-800 border-red-300 text-xs">
+                              <Badge variant="outline" className="border-rose-200 bg-rose-50 text-rose-800 text-xs">
                                 Unpaid
+                              </Badge>
+                            </SelectItem>
+                            <SelectItem value="partially_paid" disabled>
+                              <Badge variant="outline" className="border-sky-200 bg-sky-50 text-sky-800 text-xs">
+                                Partially paid · record allocations in Ledger
                               </Badge>
                             </SelectItem>
                           </SelectContent>
@@ -756,13 +860,15 @@ export default function BillListPage() {
                             type="date"
                             value={bill.payment_confirmed_at?.slice(0, 10) || ''}
                             onChange={(event) => handlePaymentDateChange(bill.id, event.target.value)}
-                            className="h-8 w-36 text-xs sm:text-sm"
+                            className="h-9 w-36 text-xs"
                             aria-label={`Paid date for bill ${bill.bill_no}`}
                           />
+                        ) : bill.payment_status === 'partially_paid' && bill.payment_confirmed_at ? (
+                          new Date(`${bill.payment_confirmed_at.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN')
                         ) : '-'}
                       </TableCell>
                       <TableCell>
-                        <span className="text-xs sm:text-sm text-muted-foreground whitespace-nowrap">
+                        <span className="whitespace-nowrap text-xs text-muted-foreground">
                           {bill.payment_reminder === 'none' ? 'None' : 
                            bill.payment_reminder === 'now' ? 'Now' :
                            bill.payment_reminder === '7_days' ? '7 Days' :
@@ -776,7 +882,7 @@ export default function BillListPage() {
                           variant="outline" 
                           size="sm" 
                           onClick={() => navigate(`/bills/${bill.id}`)}
-                          className="h-8 sm:h-9 text-xs sm:text-sm px-2 sm:px-3"
+                          className="h-9 rounded-lg px-3 text-xs"
                         >
                           View
                         </Button>
@@ -784,12 +890,12 @@ export default function BillListPage() {
                     </TableRow>
                   ))}
                   <TableRow className="border-t-2 bg-muted/30 font-bold">
-                    <TableCell colSpan={3} className="text-xs sm:text-sm">GRAND TOTAL ({filteredBills.length} bills)</TableCell>
-                    <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm">
-                      ₹{filteredBills.reduce((total, bill) => total + Number(bill.grand_total || 0), 0).toFixed(2)}
+                    <TableCell colSpan={3}>TOTAL ({filteredBills.length} bills)</TableCell>
+                    <TableCell className="whitespace-nowrap text-right">
+                      {formatCurrency(filteredBills.reduce((total, bill) => total + Number(bill.grand_total || 0), 0))}
                     </TableCell>
-                    <TableCell className="text-right whitespace-nowrap text-xs sm:text-sm">
-                      ₹{filteredBills.reduce((total, bill) => total + Number(bill.total_cgst || 0) + Number(bill.total_sgst || 0) + Number(bill.total_igst || 0), 0).toFixed(2)}
+                    <TableCell className="whitespace-nowrap text-right">
+                      {formatCurrency(filteredBills.reduce((total, bill) => total + Number(bill.total_cgst || 0) + Number(bill.total_sgst || 0) + Number(bill.total_igst || 0), 0))}
                     </TableCell>
                     <TableCell colSpan={4} />
                   </TableRow>
@@ -800,5 +906,39 @@ export default function BillListPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+function BillMetricCard({
+  title,
+  value,
+  detail,
+  icon,
+  color,
+}: {
+  title: string;
+  value: string;
+  detail: string;
+  icon: ReactNode;
+  color: 'teal' | 'blue' | 'pink' | 'amber';
+}) {
+  const colorStyles = {
+    teal: 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-200',
+    blue: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
+    pink: 'bg-pink-100 text-pink-800 dark:bg-pink-950 dark:text-pink-200',
+    amber: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
+  };
+
+  return (
+    <Card>
+      <CardContent className="flex items-start justify-between p-5">
+        <div>
+          <p className="text-sm font-medium text-muted-foreground">{title}</p>
+          <p className="mt-3 text-2xl font-bold tracking-tight">{value}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
+        </div>
+        <span className={`rounded-lg p-2.5 ${colorStyles[color]}`}>{icon}</span>
+      </CardContent>
+    </Card>
   );
 }

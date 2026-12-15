@@ -1,18 +1,20 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useForm, useFieldArray } from 'react-hook-form';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Textarea } from '@/components/ui/textarea';
-import { toast } from 'sonner';
-import { createPurchaseOrder, getMySuppliers, createSupplier } from '@/db/api';
 import { Loader2, Plus, Trash2, TruckIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useFieldArray, useForm } from 'react-hook-form';
+import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Textarea } from '@/components/ui/textarea';
+import { createPurchaseOrder, createSupplier, getMySuppliers } from '@/db/api';
 import type { PurchaseOrderForm, PurchaseOrderItemForm, Supplier } from '@/types';
+import GstVerificationControls from '@/components/common/GstVerificationControls';
+import type { GstVerificationResult } from '@/lib/gstVerification';
 
 export default function CreatePurchaseOrderPage() {
   const [loading, setLoading] = useState(false);
@@ -219,8 +221,27 @@ export default function CreatePurchaseOrderPage() {
                   <FormItem>
                     <FormLabel>GST Number</FormLabel>
                     <FormControl>
-                      <Input {...field} placeholder="Enter GST number" />
+                      <Input
+                        {...field}
+                        placeholder="Enter GST number"
+                        maxLength={15}
+                        onChange={(event) => field.onChange(event.target.value.toUpperCase())}
+                      />
                     </FormControl>
+                    <GstVerificationControls
+                      category="supplier"
+                      gstNumber={field.value || ''}
+                      onVerified={(details: GstVerificationResult) => {
+                        const companyName = details.trade_name || details.legal_name;
+                        if (companyName && !newSupplierForm.getValues('company_name').trim()) {
+                          newSupplierForm.setValue('company_name', companyName, { shouldValidate: true });
+                        }
+                        const address = [details.address, details.pincode].filter(Boolean).join(', ');
+                        if (address && !newSupplierForm.getValues('address').trim()) {
+                          newSupplierForm.setValue('address', address, { shouldValidate: true });
+                        }
+                      }}
+                    />
                     <FormMessage />
                   </FormItem>
                 )}
@@ -404,9 +425,10 @@ export default function CreatePurchaseOrderPage() {
                 <FormField
                   control={form.control}
                   name="invoice_no"
+                  rules={{ required: 'Supplier invoice number is required', validate: (value) => !!value.trim() || 'Supplier invoice number is required' }}
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Supplier Invoice Number</FormLabel>
+                      <FormLabel>Supplier Invoice Number *</FormLabel>
                       <FormControl>
                         <Input {...field} placeholder="Enter supplier's invoice number" />
                       </FormControl>

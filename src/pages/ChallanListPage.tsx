@@ -53,8 +53,13 @@ export default function ChallanListPage() {
 
   const handleCreateClick = () => {
     if (!hasPremium) {
-      toast.error('Delivery Challan is a premium feature. Please upgrade to access.');
-      navigate('/subscription');
+      toast.error('Delivery Challan is a premium feature. Please contact us to request access.');
+      navigate('/help', {
+        state: {
+          subject: 'Premium access request',
+          message: 'I would like to request premium access for Delivery Challan. Please contact me with the next steps.',
+        },
+      });
       return;
     }
     navigate('/delivery-challans/create');
@@ -106,7 +111,14 @@ export default function ChallanListPage() {
             <Button 
               variant="link" 
               className="p-0 h-auto ml-1 text-orange-600 hover:text-orange-700"
-              onClick={() => navigate('/subscription')}
+              onClick={() =>
+                navigate('/help', {
+                  state: {
+                    subject: 'Premium access request',
+                    message: 'I would like to request premium access for Delivery Challan. Please contact me with the next steps.',
+                  },
+                })
+              }
             >
               Upgrade now
             </Button> to unlock this feature.

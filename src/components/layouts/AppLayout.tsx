@@ -61,6 +61,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const isAdmin = profile?.role === 'admin';
+  const hasPremiumAccess =
+    isAdmin ||
+    Boolean(profile?.admin_premium_access) ||
+    Boolean(
+      profile &&
+        profile.subscription_plan !== 'free' &&
+        profile.subscription_status === 'active' &&
+        (!profile.subscription_end_date || new Date(profile.subscription_end_date) > new Date()),
+    );
 
   const handleSignOut = async () => {
     await signOut();
@@ -159,17 +168,24 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             {/* Theme Toggle */}
             <ThemeToggle />
             
-            {/* Upgrade Button - Only show for non-admin users on free plan */}
-            {profile?.role !== 'admin' && profile?.subscription_plan === 'free' && (
+            {/* Premium access requests are handled by support */}
+            {profile && !hasPremiumAccess && (
               <Button
                 variant="default"
                 size="sm"
                 className="bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600 text-white font-semibold shadow-lg text-xs sm:text-sm h-8 sm:h-9 px-2 sm:px-3"
-                onClick={() => navigate('/subscription')}
+                onClick={() =>
+                  navigate('/help', {
+                    state: {
+                      subject: 'Premium access request',
+                      message: 'I would like to request premium access. Please contact me with the available plans and next steps.',
+                    },
+                  })
+                }
               >
                 <Crown className="mr-1 sm:mr-2 h-3 w-3 sm:h-4 sm:w-4" />
-                <span className="hidden xs:inline">Upgrade to Premium</span>
-                <span className="xs:hidden">Upgrade</span>
+                <span className="hidden xs:inline">Request Premium</span>
+                <span className="xs:hidden">Request</span>
               </Button>
             )}
             

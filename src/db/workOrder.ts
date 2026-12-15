@@ -1,5 +1,102 @@
 import { supabase } from './supabase';
-import type { WorkOrder, WorkOrderWithDetails, WorkOrderForm } from '@/types';
+import type { WorkOrder, WorkOrderItemForm, WorkOrderWithDetails, WorkOrderForm } from '@/types';
+
+function normalizeWorkOrderItems(workOrderData: WorkOrderForm): WorkOrderItemForm[] {
+  const hasLineItems = Boolean(workOrderData.items?.length);
+  const items = hasLineItems
+    ? workOrderData.items
+    : [{
+        item_name: workOrderData.job_name,
+        quantity_ordered: workOrderData.quantity_ordered,
+        quantity_returned: workOrderData.quantity_returned || 0,
+        rate_per_piece: workOrderData.rate_per_piece || 0,
+        total_value: workOrderData.total_value,
+      }];
+
+  if (items.some((item) =>
+    !item.item_name.trim()
+    || !Number.isFinite(item.quantity_ordered)
+    || item.quantity_ordered <= 0
+    || !Number.isFinite(item.quantity_returned)
+    || item.quantity_returned < 0
+    || item.quantity_returned > item.quantity_ordered
+    || !Number.isFinite(item.rate_per_piece)
+    || item.rate_per_piece < 0
+  )) {
+    throw new Error('Each work order item needs a name, valid quantity, and valid rate');
+  }
+
+  return items.map((item) => ({
+    id: item.id,
+    item_name: item.item_name.trim(),
+    quantity_ordered: Number(item.quantity_ordered),
+    quantity_returned: Number(item.quantity_returned),
+    rate_per_piece: Number(item.rate_per_piece),
+    total_value: hasLineItems
+      ? Number(item.quantity_ordered) * Number(item.rate_per_piece)
+      : Number(item.total_value || 0),
+    quantity_completed: item.quantity_completed || 0,
+  }));
+}
+
+async function attachWorkOrderItems(orders: WorkOrder[]): Promise<WorkOrder[]> {
+  if (orders.length === 0) return orders;
+
+  const { data, error } = await supabase
+    .from('work_order_items_with_progress')
+    .select('*')
+    .in('work_order_id', orders.map((order) => order.id))
+    .order('created_at', { ascending: true });
+
+  if (error) throw error;
+
+  const itemsByOrder = new Map<string, NonNullable<WorkOrder['items']>>();
+  (data || []).forEach((item) => {
+    const items = itemsByOrder.get(item.work_order_id) || [];
+    items.push(item);
+    itemsByOrder.set(item.work_order_id, items);
+  });
+
+  return orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }));
+}
+
+async function filterPurchaseGeneratedWorkOrders(orders: WorkOrder[]): Promise<WorkOrder[]> {
+  const generatedOrders = orders.filter(
+    (order) => order.notes?.startsWith('Auto-created from Material Inventory') && order.notes.includes('P.O. No.:'),
+  );
+  if (generatedOrders.length === 0) return orders;
+
+  const { data: purchaseMovements, error } = await supabase
+    .from('material_inventory_movements')
+    .select('party_name, item_name, movement_date, quantity, unit_price, purchase_order_number, document_number')
+    .eq('source', 'purchase_order')
+    .eq('movement_type', 'in')
+    .eq('inventory_category', 'purchase');
+
+  if (error) {
+    console.error('Error fetching purchase inventory links for work orders:', error);
+    throw error;
+  }
+
+  const purchaseGeneratedIds = new Set(
+    generatedOrders
+      .filter((order) => purchaseMovements?.some((movement) => {
+        if (!movement.purchase_order_number || !movement.document_number) return false;
+        return (
+          order.company_name === movement.party_name
+          && order.job_name === movement.item_name
+          && order.work_start_date === movement.movement_date
+          && Number(order.quantity_ordered) === Number(movement.quantity)
+          && Number(order.rate_per_piece) === Number(movement.unit_price)
+          && order.notes?.includes(`P.O. No.: ${movement.purchase_order_number}`)
+          && order.notes.includes(`Document No.: ${movement.document_number}`)
+        );
+      }))
+      .map((order) => order.id),
+  );
+
+  return orders.filter((order) => !purchaseGeneratedIds.has(order.id));
+}
 
 // Generate work order number
 export async function generateWorkOrderNumber(): Promise<string> {
@@ -31,7 +128,8 @@ export async function getWorkOrders(): Promise<WorkOrder[]> {
     return [];
   }
 
-  return Array.isArray(data) ? data : [];
+  const visibleOrders = await filterPurchaseGeneratedWorkOrders(Array.isArray(data) ? data : []);
+  return attachWorkOrderItems(visibleOrders);
 }
 
 // Get work order by ID with details - only for current user
@@ -52,13 +150,17 @@ export async function getWorkOrderById(id: string): Promise<WorkOrderWithDetails
     return null;
   }
 
+  const [visibleWorkOrder] = await filterPurchaseGeneratedWorkOrders([workOrder]);
+  if (!visibleWorkOrder) return null;
+  const [workOrderWithItems] = await attachWorkOrderItems([visibleWorkOrder]);
+
   // Fetch customer details if customer_id exists
   let customer = null;
-  if (workOrder.customer_id) {
+  if (workOrderWithItems.customer_id) {
     const { data: customerData } = await supabase
       .from('customers')
       .select('*')
-      .eq('id', workOrder.customer_id)
+      .eq('id', workOrderWithItems.customer_id)
       .maybeSingle();
     customer = customerData;
   }
@@ -77,7 +179,7 @@ export async function getWorkOrderById(id: string): Promise<WorkOrderWithDetails
   const remainingTasks = 0;
 
   return {
-    ...workOrder,
+    ...workOrderWithItems,
     customer: customer || undefined,
     work_logs: workLogsArray,
     work_logs_count: workLogsArray.length,
@@ -95,6 +197,10 @@ export async function createWorkOrder(workOrderData: WorkOrderForm): Promise<Wor
     return null;
   }
 
+  const items = normalizeWorkOrderItems(workOrderData);
+  const totalQuantity = items.reduce((total, item) => total + item.quantity_ordered, 0);
+  const totalReturned = items.reduce((total, item) => total + item.quantity_returned, 0);
+  const totalValue = items.reduce((total, item) => total + item.total_value, 0);
   const workOrderNumber = await generateWorkOrderNumber();
 
   const { data, error } = await supabase
@@ -104,11 +210,11 @@ export async function createWorkOrder(workOrderData: WorkOrderForm): Promise<Wor
       work_order_number: workOrderNumber,
       company_name: workOrderData.company_name,
       customer_id: workOrderData.customer_id || null,
-      job_name: workOrderData.job_name || null,
-      rate_per_piece: workOrderData.rate_per_piece || 0,
-      total_value: workOrderData.total_value,
-      quantity_ordered: workOrderData.quantity_ordered,
-      quantity_returned: workOrderData.quantity_returned || 0,
+      job_name: items[0].item_name,
+      rate_per_piece: totalQuantity > 0 ? totalValue / totalQuantity : 0,
+      total_value: totalValue,
+      quantity_ordered: totalQuantity,
+      quantity_returned: totalReturned,
       setup_count: workOrderData.setup_count || 0,
       setup_completed: workOrderData.setup_completed || 0,
       work_start_date: workOrderData.work_start_date,
@@ -124,6 +230,20 @@ export async function createWorkOrder(workOrderData: WorkOrderForm): Promise<Wor
     return null;
   }
 
+  const { error: itemsError } = await supabase.rpc('replace_work_order_items', {
+    p_work_order_id: data.id,
+    p_items: items,
+  });
+
+  if (itemsError) {
+    const { error: cleanupError } = await supabase.from('work_orders').delete().eq('id', data.id).eq('user_id', user.id);
+    if (cleanupError) {
+      console.error('Failed to clean up incomplete work order:', cleanupError);
+      throw new Error(`Work order was created but its items could not be saved: ${itemsError.message}`);
+    }
+    throw itemsError;
+  }
+
   return data;
 }
 
@@ -135,9 +255,19 @@ export async function updateWorkOrder(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('User not authenticated');
 
+  const { items, ...parentUpdates } = updates;
+  if (items) {
+    const normalizedItems = normalizeWorkOrderItems({ ...updates } as WorkOrderForm);
+    const { error: itemsError } = await supabase.rpc('replace_work_order_items', {
+      p_work_order_id: id,
+      p_items: normalizedItems,
+    });
+    if (itemsError) throw itemsError;
+  }
+
   const { data, error } = await supabase
     .from('work_orders')
-    .update(updates)
+    .update(parentUpdates)
     .eq('id', id)
     .eq('user_id', user.id)
     .select()
@@ -187,7 +317,8 @@ export async function getWorkOrdersByStatus(status: string): Promise<WorkOrder[]
     return [];
   }
 
-  return Array.isArray(data) ? data : [];
+  const visibleOrders = await filterPurchaseGeneratedWorkOrders(Array.isArray(data) ? data : []);
+  return attachWorkOrderItems(visibleOrders);
 }
 
 // Get work orders by customer - only for current user
@@ -207,7 +338,8 @@ export async function getWorkOrdersByCustomer(customerId: string): Promise<WorkO
     return [];
   }
 
-  return Array.isArray(data) ? data : [];
+  const visibleOrders = await filterPurchaseGeneratedWorkOrders(Array.isArray(data) ? data : []);
+  return attachWorkOrderItems(visibleOrders);
 }
 
 // Link work log to work order
@@ -260,5 +392,6 @@ export async function getActiveWorkOrders(): Promise<WorkOrder[]> {
     return [];
   }
 
-  return Array.isArray(data) ? data : [];
+  const visibleOrders = await filterPurchaseGeneratedWorkOrders(Array.isArray(data) ? data : []);
+  return attachWorkOrderItems(visibleOrders);
 }

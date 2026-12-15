@@ -1,17 +1,17 @@
-import { useState, useEffect } from 'react';
+import { ArrowLeft, Loader2, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useFieldArray, useForm } from 'react-hook-form';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useForm, useFieldArray } from 'react-hook-form';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { toast } from 'sonner';
-import { Loader2, ArrowLeft, Plus, Trash2 } from 'lucide-react';
-import { getPurchaseOrderById, updatePurchaseOrder, getMySuppliers } from '@/db/api';
-import type { PurchaseOrderForm, PurchaseOrderWithItems, Supplier } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { getMySuppliers, getPurchaseOrderById, updatePurchaseOrder } from '@/db/api';
+import type { PurchaseOrderForm, PurchaseOrderWithItems, Supplier } from '@/types';
 
 export default function EditPurchaseOrderPage() {
   const [loading, setLoading] = useState(false);
@@ -272,9 +272,10 @@ export default function EditPurchaseOrderPage() {
                 <FormField
                   control={form.control}
                   name="invoice_no"
+                  rules={{ required: 'Supplier invoice number is required', validate: (value) => !!value.trim() || 'Supplier invoice number is required' }}
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Supplier Invoice Number</FormLabel>
+                      <FormLabel>Supplier Invoice Number *</FormLabel>
                       <FormControl>
                         <Input {...field} placeholder="Enter supplier invoice number" />
                       </FormControl>

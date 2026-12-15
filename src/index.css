@@ -34,14 +34,14 @@ All colors MUST be HSL.
     --chart-3: 197 37% 24%;
     --chart-4: 280 65% 60%;
     --chart-5: 340 75% 55%;
-    --sidebar-background: 24 95% 53%;
-    --sidebar-foreground: 0 0% 100%;
-    --sidebar-primary: 0 0% 100%;
-    --sidebar-primary-foreground: 24 95% 53%;
-    --sidebar-accent: 24 95% 48%;
-    --sidebar-accent-foreground: 0 0% 100%;
-    --sidebar-border: 24 95% 48%;
-    --sidebar-ring: 0 0% 100%;
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 20 14% 20%;
+    --sidebar-primary: 24 95% 53%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 24 100% 95%;
+    --sidebar-accent-foreground: 20 14% 15%;
+    --sidebar-border: 20 15% 90%;
+    --sidebar-ring: 24 95% 53%;
   }
 
   .dark {

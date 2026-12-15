@@ -32,7 +32,6 @@ import CreateChallanPage from './pages/CreateChallanPage';
 import ViewChallanPage from './pages/ViewChallanPage';
 import SubscriptionPage from './pages/SubscriptionPage';
 import AdminSubscriptionsPage from './pages/AdminSubscriptionsPage';
-import VerifyEmailPage from './pages/VerifyEmailPage';
 import PrivacyPolicyPage from './pages/PrivacyPolicyPage';
 import TermsConditionsPage from './pages/TermsConditionsPage';
 import RefundPolicyPage from './pages/RefundPolicyPage';
@@ -67,12 +66,6 @@ const routes: RouteConfig[] = [
     name: 'Signup',
     path: '/signup',
     element: <SignupPage />,
-    visible: false,
-  },
-  {
-    name: 'Verify Email',
-    path: '/verify-email',
-    element: <VerifyEmailPage />,
     visible: false,
   },
   {

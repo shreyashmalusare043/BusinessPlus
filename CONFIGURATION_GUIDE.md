@@ -49,6 +49,43 @@ If you haven't configured an email service yet:
 
 ---
 
+## GST Verification Credits
+
+GSTIN verification is available in Company Setup, Customers, Suppliers, and their inline create forms.
+
+- Each account gets 50 lifetime customer verifications and 50 lifetime supplier verifications.
+- Company Setup uses the customer quota.
+- One GSTIN is charged once per account and category. Re-verifying it uses the saved result.
+- Successful provider responses are shared-cached for 30 days, so other accounts can use a fresh cached result without another GSTINAPI request.
+- After a category's free quota is used, verification uses shared prepaid credits. A fixed ₹250 Razorpay pack adds 250 credits.
+- GST records cannot be saved until their GSTIN has been successfully verified.
+
+### Configure Secrets
+
+In Supabase Dashboard → Project Settings → Edge Functions → Secrets, configure:
+
+- `GSTINAPI_API_KEY` — the GSTINAPI.in API key
+- `RAZORPAY_KEY_ID` — Razorpay key ID
+- `RAZORPAY_KEY_SECRET` — Razorpay key secret (or use the existing `RAZORPAY_SECRET`)
+
+Never put these values in a `VITE_` environment variable or frontend code. Supabase provides `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to Edge Functions.
+
+### Apply Database Migration and Deploy Functions
+
+From the repository root, log into the Supabase CLI, apply migrations, and deploy all three functions:
+
+```powershell
+pnpm exec supabase login
+pnpm exec supabase db push --project-ref YOUR_PROJECT_REF
+pnpm exec supabase functions deploy gst-lookup --project-ref YOUR_PROJECT_REF
+pnpm exec supabase functions deploy create-gst-credit-order --project-ref YOUR_PROJECT_REF
+pnpm exec supabase functions deploy verify-gst-credit-payment --project-ref YOUR_PROJECT_REF
+```
+
+Replace `YOUR_PROJECT_REF` with the project ref used by the app. Database migrations must be applied before deploying/using the quota and credit functions.
+
+---
+
 ## Razorpay Payment Gateway Configuration
 
 ### Where to Enter Razorpay API Key

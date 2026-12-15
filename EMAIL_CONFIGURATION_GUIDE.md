@@ -1,7 +1,9 @@
 # Email Configuration Guide for InvoxaPro
 
 ## Overview
-This guide explains how to configure email settings in Supabase to send verification emails and other transactional emails from your own domain/email address.
+This guide covers Supabase email delivery for password resets and other transactional messages. Signup email confirmation is disabled; new users are created and signed in immediately.
+
+Allow email signups and turn off **Confirm email** in the hosted Supabase project. Locally, `auth.enable_signup = true`, `auth.email.enable_signup = true`, and `auth.email.enable_confirmations = false` are set in `supabase/config.toml`. Disabling confirmation means users can register without proving ownership of their email address. Password-reset and transactional email delivery still need their respective providers.
 
 ---
 
@@ -138,54 +140,33 @@ The welcome email Edge Function already uses Resend. To configure:
 
 ---
 
-## 🔐 Email Verification Flow (Current Implementation)
+## 🔐 Signup and Login (Current Implementation)
 
-### How It Works:
+### How It Works
 
-1. **User Signs Up:**
-   - User enters username, email, and password
-   - System creates account with real email address
-   - Supabase automatically sends verification email to user's email
-   - User sees message: "Account created successfully! Please check your email to verify your account."
+1. User enters a username, email, and password.
+2. Supabase creates the account without sending a confirmation email.
+3. The app signs the user in immediately and opens the dashboard.
+4. Existing users can log in with email and password without an app-level email-confirmation check.
 
-2. **User Receives Email:**
-   - Email contains verification link
-   - Link is valid for 24 hours
-   - User clicks the link to verify
-
-3. **User Tries to Login:**
-   - If email is NOT verified: Login is blocked with message "Please verify your email address before logging in"
-   - If email IS verified: Login succeeds
-
-4. **Resend Verification:**
-   - If user didn't receive email, they can click "Didn't receive verification email? Resend" on login page
-   - System sends a new verification email
-
-5. **First Login (After Verification):**
-   - System detects first login
-   - Sends welcome email via Edge Function
-   - User is redirected to dashboard or company setup
+The hosted Supabase project must allow signups and have **Email** enabled with **Confirm email** off; changing local config alone does not update the hosted project.
 
 ---
 
 ## 🧪 Testing Email Configuration
 
-### Test Verification Email:
-1. Create a new account with a real email address
-2. Check your inbox for verification email
-3. Click the verification link
-4. Try to login - should succeed
+### Test Direct Signup:
+1. Create a new account with an email address and password.
+2. Confirm that no signup confirmation email is sent.
+3. Confirm that the app opens the dashboard and that the new credentials can log in again.
 
-### Test Resend Verification:
-1. Create account but don't verify
-2. Try to login - should be blocked
-3. Click "Resend verification email"
-4. Check inbox for new email
+### Test Password Reset Email:
+1. Request a password reset for an existing account.
+2. Check the inbox and spam folder for the reset email.
 
 ### Test Welcome Email:
-1. Verify your account
-2. Login for the first time
-3. Check inbox for welcome email
+1. Sign up and log in.
+2. Check inbox for the welcome email if the welcome-email service is configured.
 
 ---
 
@@ -215,32 +196,23 @@ The welcome email Edge Function already uses Resend. To configure:
    - Ensure SPF, DKIM, and DMARC records are configured
    - Use tools like MXToolbox to verify DNS records
 
-### Verification Link Not Working:
-
-1. **Check Link Expiry:**
-   - Links expire after 24 hours
-   - Request a new verification email
-
-2. **Check Redirect URL:**
-   - Ensure redirect URL is configured correctly in Supabase
-   - Go to: **Authentication** → **URL Configuration**
-   - Add your site URL: `https://your-domain.com`
+### Password Reset Link Not Working:
+1. Confirm the deployed site's URL is allow-listed under Supabase **Authentication** → **URL Configuration**.
+2. Check that the configured email provider is sending password-reset messages.
 
 ---
 
 ## 📝 Current Configuration Status
 
 ✅ **Enabled:**
-- Email verification requirement
-- Email confirmation before login
-- Resend verification email functionality
-- Welcome email on first login
-- Real user email addresses (no more fake @miaoda.com)
-
-✅ **Configured:**
-- Verification email blocking unverified users
+- Direct signup and immediate login (email confirmation is off)
 - Username and email login support
 - Password reset with email lookup
+- Welcome email on first login, when configured
+
+✅ **Configured:**
+- Local Supabase Auth email confirmation setting is disabled
+- Hosted Supabase Auth **Confirm email** must also be disabled manually
 
 ⚠️ **Needs Configuration:**
 - Custom SMTP settings (currently using Supabase default)

@@ -1,14 +1,12 @@
-# Email Verification Setup Guide for LyraBiz
+# Legacy Email Verification Setup Guide
 
 ## Overview
-LyraBiz now uses a custom email verification system that sends verification emails to users when they sign up. This guide explains how to configure the email service.
+This guide describes a legacy custom verification flow. Signup no longer uses this flow: confirmation emails are disabled, accounts are created directly, and users are signed in immediately. Do not follow the setup steps below for signup email. See `EMAIL_CONFIGURATION_GUIDE.md` for current behavior.
 
 ## Current Status
-- ✅ Supabase built-in email verification: **DISABLED** (to avoid rate limits)
-- ✅ Custom email verification system: **ENABLED**
-- ✅ Email verification database table: **CREATED**
-- ✅ Edge Function for sending emails: **DEPLOYED**
-- ✅ Verification page: **CREATED** (/verify-email)
+- ✅ Supabase email confirmation: **DISABLED**
+- ❌ Custom email verification: **NOT USED BY SIGNUP**
+- ⚠️ Legacy database table and Edge Function may remain deployed
 
 ## Email Service Options
 

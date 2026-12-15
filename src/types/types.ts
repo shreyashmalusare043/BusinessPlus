@@ -1,7 +1,7 @@
 // Database types matching Supabase schema
 
 export type UserRole = 'user' | 'admin';
-export type PaymentStatus = 'pending' | 'paid' | 'unpaid';
+export type PaymentStatus = 'pending' | 'partially_paid' | 'paid' | 'unpaid';
 export type PaymentReminder = 'none' | 'now' | '7_days' | '30_days' | '45_days' | '90_days';
 export type WorkType = 'outsource' | 'inhouse';
 export type SubscriptionPlan = 'free' | 'monthly' | 'yearly';
@@ -22,6 +22,7 @@ export interface Profile {
   subscription_status: SubscriptionStatus;
   subscription_start_date: string | null;
   subscription_end_date: string | null;
+  admin_premium_access: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -130,6 +131,7 @@ export interface Bill {
   notes: string | null;
   notes_format: BillNotesFormat;
   payment_status: PaymentStatus;
+  amount_paid: number;
   payment_reminder: PaymentReminder;
   last_reminder_sent_at: string | null;
   payment_confirmed_at: string | null;
@@ -172,7 +174,8 @@ export interface PurchaseOrder {
   gst_type: GstType;
   classification: PurchaseOrderClassification;
   status: 'pending' | 'confirmed' | 'revised';
-  payment_status: 'paid' | 'unpaid';
+  payment_status: 'paid' | 'partially_paid' | 'unpaid';
+  amount_paid: number;
   payment_confirmed_at: string | null;
   subtotal: number;
   total_cgst: number;
@@ -204,6 +207,43 @@ export interface PurchaseOrderWithItems extends PurchaseOrder {
   purchase_order_items: PurchaseOrderItem[];
 }
 
+export type AccountPaymentDirection = 'receipt' | 'payment';
+
+export interface AccountPaymentAllocationInput {
+  document_id: string;
+  amount: number;
+}
+
+export interface AccountPaymentInput {
+  direction: AccountPaymentDirection;
+  party_name: string;
+  payment_date: string;
+  allocations: AccountPaymentAllocationInput[];
+  payment_method?: string;
+  reference_number?: string;
+  notes?: string;
+}
+
+export interface AccountPayment {
+  id: string;
+  user_id: string;
+  direction: AccountPaymentDirection;
+  party_name: string;
+  payment_date: string;
+  amount: number;
+  payment_method: string | null;
+  reference_number: string | null;
+  notes: string | null;
+  created_at: string;
+  allocations: Array<{
+    id: string;
+    document_number: string;
+    allocated_amount: number;
+    bill_id: string | null;
+    purchase_order_id: string | null;
+  }>;
+}
+
 export interface StockItem {
   id: string;
   user_id: string;
@@ -218,11 +258,13 @@ export interface StockItem {
 
 export type MaterialMovementType = 'in' | 'out';
 export type MaterialMovementSource = 'manual' | 'challan' | 'bill' | 'purchase_order';
+export type MaterialInventoryCategory = 'purchase' | 'sales' | 'job_work' | 'other';
 
 export interface MaterialInventoryMovement {
   id: string;
   user_id: string;
   movement_type: MaterialMovementType;
+  inventory_category: MaterialInventoryCategory;
   movement_date: string;
   item_name: string;
   hsn_code: string | null;
@@ -261,6 +303,7 @@ export interface MaterialInventoryMovement {
 
 export interface MaterialInventoryMovementForm {
   movement_type: MaterialMovementType;
+  inventory_category?: MaterialInventoryCategory;
   movement_date: string;
   item_name: string;
   hsn_code: string;
@@ -508,6 +551,7 @@ export interface WorkLog {
   jobs_completed: number;
   notes: string | null;
   work_order_id: string | null;
+  work_order_item_id: string | null;
   setup_number: number | null;
   quantity_completed: number;
   created_at: string;
@@ -522,6 +566,7 @@ export interface WorkLogForm {
   jobs_completed: number;
   notes: string;
   work_order_id: string;
+  work_order_item_id: string;
   setup_number: number | null;
   quantity_completed: number;
 }
@@ -688,6 +733,7 @@ export interface WorkOrder {
   completion_date: string | null;
   status: WorkOrderStatus;
   notes: string | null;
+  items?: WorkOrderItem[];
   created_at: string;
   updated_at: string;
 }
@@ -701,6 +747,31 @@ export interface WorkOrderWithDetails extends WorkOrder {
   remaining_tasks?: number;
   quantity_completed?: number;
   quantity_pending?: number;
+}
+
+export interface WorkOrderItem {
+  id: string;
+  user_id: string;
+  work_order_id: string;
+  item_name: string;
+  quantity_ordered: number;
+  quantity_returned: number;
+  rate_per_piece: number;
+  total_value: number;
+  quantity_completed: number;
+  quantity_pending: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkOrderItemForm {
+  id?: string;
+  item_name: string;
+  quantity_ordered: number;
+  quantity_returned: number;
+  rate_per_piece: number;
+  total_value: number;
+  quantity_completed?: number;
 }
 
 export interface WorkOrderForm {
@@ -717,4 +788,5 @@ export interface WorkOrderForm {
   completion_date: string;
   status: WorkOrderStatus;
   notes: string;
+  items?: WorkOrderItemForm[];
 }

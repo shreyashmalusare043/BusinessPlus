@@ -12,9 +12,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useForm } from 'react-hook-form';
+import { useFieldArray, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
-import { Loader2, ArrowLeft } from 'lucide-react';
+import { Loader2, ArrowLeft, Plus, Trash2 } from 'lucide-react';
 import { createWorkOrder } from '@/db/workOrder';
 import { getMyCustomers } from '@/db/api';
 import type { WorkOrderForm, Customer } from '@/types';
@@ -37,8 +37,23 @@ export default function CreateWorkOrderPage() {
       completion_date: '',
       status: 'pending',
       notes: '',
+      items: [{
+        item_name: '',
+        quantity_ordered: 0,
+        quantity_returned: 0,
+        rate_per_piece: 0,
+        total_value: 0,
+      }],
     },
   });
+  const { fields, append, remove } = useFieldArray({
+    control: form.control,
+    name: 'items',
+  });
+  const items = form.watch('items') || [];
+  const totalQuantity = items.reduce((total, item) => total + (Number(item.quantity_ordered) || 0), 0);
+  const totalValue = items.reduce((total, item) =>
+    total + (Number(item.quantity_ordered) || 0) * (Number(item.rate_per_piece) || 0), 0);
 
   useEffect(() => {
     const loadCustomers = async () => {
@@ -59,7 +74,22 @@ export default function CreateWorkOrderPage() {
   const onSubmit = async (data: WorkOrderForm) => {
     setLoading(true);
     try {
-      const workOrder = await createWorkOrder(data);
+      const items = (data.items || []).map((item) => ({
+        ...item,
+        total_value: Number(item.quantity_ordered) * Number(item.rate_per_piece),
+      }));
+      const quantityOrdered = items.reduce((total, item) => total + item.quantity_ordered, 0);
+      const quantityReturned = items.reduce((total, item) => total + item.quantity_returned, 0);
+      const totalValue = items.reduce((total, item) => total + item.total_value, 0);
+      const workOrder = await createWorkOrder({
+        ...data,
+        items,
+        job_name: items.map((item) => item.item_name.trim()).join(', '),
+        rate_per_piece: quantityOrdered > 0 ? totalValue / quantityOrdered : 0,
+        quantity_ordered: quantityOrdered,
+        quantity_returned: quantityReturned,
+        total_value: totalValue,
+      });
       if (workOrder) {
         toast.success('Work order created successfully!');
         navigate('/work-orders');
@@ -142,119 +172,6 @@ export default function CreateWorkOrderPage() {
                   )}
                 />
 
-                {/* Job Name */}
-                <FormField
-                  control={form.control}
-                  name="job_name"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Job Name</FormLabel>
-                      <FormControl>
-                        <Input placeholder="e.g., Round Bar, Steel Plate" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {/* Rate Per Piece */}
-                <FormField
-                  control={form.control}
-                  name="rate_per_piece"
-                  rules={{
-                    min: { value: 0, message: 'Rate must be positive' },
-                  }}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Rate Per Piece (₹)</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          placeholder="0.00"
-                          {...field}
-                          onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {/* Total Value */}
-                <FormField
-                  control={form.control}
-                  name="total_value"
-                  rules={{
-                    required: 'Total value is required',
-                    min: { value: 0, message: 'Total value must be positive' },
-                  }}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Total Value (₹) *</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          placeholder="0.00"
-                          {...field}
-                          onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {/* Quantity Ordered */}
-                <FormField
-                  control={form.control}
-                  name="quantity_ordered"
-                  rules={{
-                    required: 'Quantity ordered is required',
-                    min: { value: 0, message: 'Quantity must be positive' },
-                  }}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Quantity Ordered *</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          placeholder="0"
-                          {...field}
-                          onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {/* Quantity Returned */}
-                <FormField
-                  control={form.control}
-                  name="quantity_returned"
-                  rules={{
-                    min: { value: 0, message: 'Quantity must be positive' },
-                  }}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Quantity Returned</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          placeholder="0"
-                          {...field}
-                          onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
                 {/* Work Start Date */}
                 <FormField
                   control={form.control}
@@ -311,6 +228,109 @@ export default function CreateWorkOrderPage() {
                   )}
                 />
               </div>
+
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0">
+                  <div>
+                    <CardTitle className="text-base sm:text-lg">Work Order Items</CardTitle>
+                    <CardDescription>Add each job item with its own quantity and rate.</CardDescription>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => append({
+                      item_name: '',
+                      quantity_ordered: 0,
+                      quantity_returned: 0,
+                      rate_per_piece: 0,
+                      total_value: 0,
+                    })}
+                  >
+                    <Plus className="mr-2 h-4 w-4" />Add Item
+                  </Button>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {fields.map((field, index) => {
+                    const quantity = Number(items[index]?.quantity_ordered) || 0;
+                    const rate = Number(items[index]?.rate_per_piece) || 0;
+                    return (
+                      <div key={field.id} className="grid grid-cols-1 gap-3 rounded-md border p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_auto]">
+                        <FormField
+                          control={form.control}
+                          name={`items.${index}.item_name`}
+                          rules={{ required: 'Item name is required' }}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Item Name *</FormLabel>
+                              <FormControl><Input placeholder="e.g., Round Bar" {...field} /></FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={form.control}
+                          name={`items.${index}.quantity_ordered`}
+                          rules={{ required: 'Quantity is required', min: { value: 0.01, message: 'Quantity must be greater than zero' } }}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Quantity *</FormLabel>
+                              <FormControl>
+                                <Input {...field} type="number" min="0.01" step="0.01" onChange={(event) => field.onChange(Number(event.target.value) || 0)} />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={form.control}
+                          name={`items.${index}.rate_per_piece`}
+                          rules={{ required: 'Rate is required', min: { value: 0, message: 'Rate cannot be negative' } }}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Rate / Piece (₹) *</FormLabel>
+                              <FormControl>
+                                <Input {...field} type="number" min="0" step="0.01" onChange={(event) => field.onChange(Number(event.target.value) || 0)} />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={form.control}
+                          name={`items.${index}.quantity_returned`}
+                          rules={{
+                            min: { value: 0, message: 'Returned quantity cannot be negative' },
+                            max: { value: quantity, message: 'Cannot exceed ordered quantity' },
+                          }}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Qty Returned</FormLabel>
+                              <FormControl>
+                                <Input {...field} type="number" min="0" max={quantity} step="0.01" onChange={(event) => field.onChange(Number(event.target.value) || 0)} />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <div className="flex items-end justify-between gap-3 lg:flex-col lg:justify-end">
+                          <div>
+                            <p className="text-xs text-muted-foreground">Line Total</p>
+                            <p className="font-semibold">₹{(quantity * rate).toFixed(2)}</p>
+                          </div>
+                          <Button type="button" variant="ghost" size="icon" disabled={fields.length === 1} onClick={() => remove(index)} aria-label={`Remove item ${index + 1}`}>
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div className="flex flex-wrap justify-end gap-x-6 gap-y-2 border-t pt-3 text-sm">
+                    <span>Total Quantity: <strong>{totalQuantity}</strong></span>
+                    <span>Total Value: <strong>₹{totalValue.toFixed(2)}</strong></span>
+                  </div>
+                </CardContent>
+              </Card>
 
               {/* Notes */}
               <FormField

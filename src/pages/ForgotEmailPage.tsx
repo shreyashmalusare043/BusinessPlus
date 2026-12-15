@@ -1,7 +1,7 @@
+import { ArrowLeft, HelpCircle, Mail, MessageCircle, Phone } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowLeft, Mail, HelpCircle, Phone, MessageCircle } from 'lucide-react';
 
 export default function ForgotEmailPage() {
   return (
@@ -38,7 +38,7 @@ export default function ForgotEmailPage() {
             <ul className="space-y-2 text-sm text-muted-foreground">
               <li className="flex items-start gap-2">
                 <span className="text-primary mt-0.5">•</span>
-                <span>Check your email accounts for confirmation emails from BusinessPlus</span>
+                <span>Ask your organization's admin which email address was used for your account</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-primary mt-0.5">•</span>
