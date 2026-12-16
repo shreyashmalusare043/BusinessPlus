@@ -15,6 +15,7 @@ import type {
   DeliveryChallan,
   DeliveryChallanForm,
   DeliveryChallanWithItems,
+  DocumentNumberSettings,
   InwardEntry,
   InwardEntryForm,
   MaterialInventoryMovement,
@@ -37,8 +38,45 @@ import type {
 } from '@/types';
 import { supabase } from './supabase';
 import { createWorkOrder } from './workOrder';
+import { getNextDocumentNumber } from '@/lib/documentNumbers';
 
 // ============ Profile APIs ============
+const DEFAULT_DOCUMENT_NUMBER_SETTINGS = {
+  invoice_mode: 'serial' as const,
+  invoice_last_number: null,
+  challan_mode: 'serial' as const,
+  challan_last_number: null,
+};
+
+export async function getDocumentNumberSettings(): Promise<DocumentNumberSettings> {
+  const userId = (await supabase.auth.getUser()).data.user?.id;
+  if (!userId) throw new Error('User not authenticated');
+
+  const { data, error } = await supabase
+    .from('document_number_settings')
+    .select('user_id, invoice_mode, invoice_last_number, challan_mode, challan_last_number')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data || { user_id: userId, ...DEFAULT_DOCUMENT_NUMBER_SETTINGS };
+}
+
+export async function updateDocumentNumberSettings(
+  updates: Partial<Omit<DocumentNumberSettings, 'user_id'>>,
+): Promise<DocumentNumberSettings> {
+  const current = await getDocumentNumberSettings();
+  const settings = { ...current, ...updates, updated_at: new Date().toISOString() };
+  const { data, error } = await supabase
+    .from('document_number_settings')
+    .upsert(settings, { onConflict: 'user_id' })
+    .select('user_id, invoice_mode, invoice_last_number, challan_mode, challan_last_number')
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
 export async function getCurrentProfile(): Promise<Profile | null> {
   const { data, error } = await supabase
     .from('profiles')
@@ -193,7 +231,9 @@ export async function getBillById(billId: string): Promise<BillWithItems | null>
   };
 }
 
-export async function getNextBillNo(): Promise<string> {
+export async function getNextBillNo(lastNumber?: string | null): Promise<string> {
+  if (lastNumber?.trim()) return getNextDocumentNumber(lastNumber);
+
   console.log('🔵 getNextBillNo() called - Starting bill number generation');
   
   const userId = (await supabase.auth.getUser()).data.user?.id;
@@ -293,11 +333,15 @@ export async function getNextBillNo(): Promise<string> {
   }
 }
 
-export async function createBill(billData: BillForm): Promise<Bill> {
+export async function createBill(billData: BillForm, manualBillNo?: string): Promise<Bill> {
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error('User not authenticated');
 
-  const billNo = await getNextBillNo();
+  const numberSettings = await getDocumentNumberSettings();
+  const billNo = numberSettings.invoice_mode === 'manual'
+    ? manualBillNo?.trim()
+    : await getNextBillNo(numberSettings.invoice_last_number);
+  if (!billNo) throw new Error('Invoice number is required in manual mode');
 
   // Calculate totals
   let subtotal = 0;
@@ -362,6 +406,7 @@ export async function createBill(billData: BillForm): Promise<Bill> {
       customer_email: billData.customer_email || null,
       po_number: billData.po_number || null,
       delivery_challan_no: billData.delivery_challan_no || null,
+      company_challan_no: billData.company_challan_no?.trim() || null,
       delivery_challan_date: billData.delivery_challan_date || null,
       gst_type: billData.gst_type,
       payment_status: billData.payment_status || 'pending',
@@ -392,6 +437,8 @@ export async function createBill(billData: BillForm): Promise<Bill> {
 
   if (itemsError) throw itemsError;
 
+  await updateDocumentNumberSettings({ invoice_last_number: billNo });
+
   // Update stock quantities (decrement)
   for (const item of billData.items) {
     await createMaterialInventoryMovement({
@@ -413,7 +460,7 @@ export async function createBill(billData: BillForm): Promise<Bill> {
   return bill;
 }
 
-export async function updateBill(billId: string, billData: BillForm, oldBillItems?: BillItem[]): Promise<Bill> {
+export async function updateBill(billId: string, billData: BillForm, oldBillItems?: BillItem[], billNo?: string): Promise<Bill> {
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error('User not authenticated');
 
@@ -504,6 +551,7 @@ export async function updateBill(billId: string, billData: BillForm, oldBillItem
   const { data: bill, error: billError } = await supabase
     .from('bills')
     .update({
+      ...(billNo?.trim() ? { bill_no: billNo.trim() } : {}),
       bill_date: billData.bill_date,
       customer_name: billData.customer_name,
       customer_address: billData.customer_address || null,
@@ -511,6 +559,7 @@ export async function updateBill(billId: string, billData: BillForm, oldBillItem
       customer_email: billData.customer_email || null,
       po_number: billData.po_number || null,
       delivery_challan_no: billData.delivery_challan_no || null,
+      company_challan_no: billData.company_challan_no?.trim() || null,
       delivery_challan_date: billData.delivery_challan_date || null,
       gst_type: billData.gst_type,
       payment_status: requestedPaymentStatus,
@@ -2246,82 +2295,59 @@ export async function getChallanById(challanId: string): Promise<DeliveryChallan
   };
 }
 
-export async function createChallan(challanData: DeliveryChallanForm): Promise<DeliveryChallan> {
+export async function getNextChallanNo(lastNumber?: string | null): Promise<string> {
+  if (lastNumber?.trim()) return getNextDocumentNumber(lastNumber);
+
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Not authenticated');
 
-  // Get company details for prefix
   const { data: company } = await supabase
     .from('companies')
     .select('company_name')
     .eq('user_id', user.id)
     .maybeSingle();
 
-  // Generate company prefix from first 2 letters of company name
-  let companyPrefix = 'CO'; // Default if no company name
+  let companyPrefix = 'CO';
   if (company?.company_name && company.company_name.trim()) {
-    const words = company.company_name.trim().split(/\s+/).filter((w: string) => w.length > 0);
+    const words = company.company_name.trim().split(/\s+/).filter((word: string) => word.length > 0);
     if (words.length >= 2) {
-      // Take first letter of first two words (e.g., "Valor Engineering" -> "VE")
       companyPrefix = (words[0][0] + words[1][0]).toUpperCase();
     } else if (words.length === 1 && words[0].length >= 2) {
-      // Take first two letters of single word (e.g., "Valor" -> "VA")
       companyPrefix = words[0].substring(0, 2).toUpperCase();
-    } else if (words.length === 1 && words[0].length === 1) {
-      // Single letter company name, use it twice
+    } else if (words.length === 1) {
       companyPrefix = (words[0][0] + words[0][0]).toUpperCase();
     }
   }
 
-  // Get current year
   const currentYear = new Date().getFullYear();
-
-  // Get all challans for this user to find the last one with new format
-  const { data: allChallans } = await supabase
+  const { data: allChallans, error } = await supabase
     .from('delivery_challans')
     .select('challan_no, created_at')
     .eq('user_id', user.id)
     .order('created_at', { ascending: false });
+  if (error) throw error;
 
-  let challanNo = `${companyPrefix}/DC001/${currentYear}`; // DC for Delivery Challan
-  
-  if (allChallans && allChallans.length > 0) {
-    // Find the last challan with new format (PREFIX/DCNNN/YEAR)
-    let lastNewFormatChallan = null;
-    let lastSerial = 0;
-    let lastYear = currentYear;
-
-    for (const challan of allChallans) {
-      const newFormatMatch = challan.challan_no.match(/([A-Z]+)\/DC(\d+)\/(\d{4})/);
-      if (newFormatMatch) {
-        lastNewFormatChallan = challan;
-        lastSerial = parseInt(newFormatMatch[2], 10);
-        lastYear = parseInt(newFormatMatch[3], 10);
-        console.log('Found last new format challan:', challan.challan_no, 'Serial:', lastSerial, 'Year:', lastYear);
-        break; // Found the most recent new format challan
-      }
-    }
-
-    if (lastNewFormatChallan) {
-      // Reset serial number if year changed
-      if (lastYear !== currentYear) {
-        console.log('Year changed, resetting to DC001');
-        challanNo = `${companyPrefix}/DC001/${currentYear}`;
-      } else {
-        // Increment serial number
-        const nextSerial = lastSerial + 1;
-        challanNo = `${companyPrefix}/DC${nextSerial.toString().padStart(3, '0')}/${currentYear}`;
-        console.log('Incrementing serial, next challan number:', challanNo);
-      }
-    } else {
-      // No new format challans found, start fresh with new format
-      console.log('No new format challans found, starting fresh:', challanNo);
-    }
-  } else {
-    console.log('No challans found, generating first challan number:', challanNo);
+  for (const challan of allChallans || []) {
+    const match = challan.challan_no.match(/([A-Z]+)\/DC(\d+)\/(\d{4})/);
+    if (!match) continue;
+    const serial = Number(match[3]) === currentYear ? Number(match[2]) + 1 : 1;
+    return `${companyPrefix}/DC${serial.toString().padStart(3, '0')}/${currentYear}`;
   }
 
-  const { items, ...challanInfo } = challanData;
+  return `${companyPrefix}/DC001/${currentYear}`;
+}
+
+export async function createChallan(challanData: DeliveryChallanForm, manualChallanNo?: string): Promise<DeliveryChallan> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Not authenticated');
+
+  const numberSettings = await getDocumentNumberSettings();
+  const challanNo = numberSettings.challan_mode === 'manual'
+    ? manualChallanNo?.trim()
+    : await getNextChallanNo(numberSettings.challan_last_number);
+  if (!challanNo) throw new Error('Delivery challan number is required in manual mode');
+
+  const { items, company_challan_no, ...challanInfo } = challanData;
 
   const { data: newChallan, error: challanError } = await supabase
     .from('delivery_challans')
@@ -2329,6 +2355,7 @@ export async function createChallan(challanData: DeliveryChallanForm): Promise<D
       user_id: user.id,
       challan_no: challanNo,
       ...challanInfo,
+      company_challan_no: company_challan_no?.trim() || null,
     })
     .select()
     .single();
@@ -2348,14 +2375,21 @@ export async function createChallan(challanData: DeliveryChallanForm): Promise<D
     if (itemsError) throw itemsError;
   }
 
+  await updateDocumentNumberSettings({ challan_last_number: challanNo });
+
   return newChallan;
 }
 
-export async function updateChallan(challanId: string, challanData: DeliveryChallanForm): Promise<DeliveryChallan> {
-  const { items, ...challanInfo } = challanData;
+export async function updateChallan(challanId: string, challanData: DeliveryChallanForm, challanNo?: string): Promise<DeliveryChallan> {
+  const { items, company_challan_no, ...challanInfo } = challanData;
   const { data: challan, error: challanError } = await supabase
     .from('delivery_challans')
-    .update({ ...challanInfo, updated_at: new Date().toISOString() })
+    .update({
+      ...(challanNo?.trim() ? { challan_no: challanNo.trim() } : {}),
+      ...challanInfo,
+      company_challan_no: company_challan_no?.trim() || null,
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', challanId)
     .select()
     .single();

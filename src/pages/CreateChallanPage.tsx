@@ -12,9 +12,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { toast } from 'sonner';
-import { createChallan, createMaterialInventoryMovement, getChallanById, getMyBillsWithItemsByCustomer, getMyCustomers, checkSubscriptionStatus, updateChallan, getAvailableMaterialInventory } from '@/db/api';
+import { createChallan, createMaterialInventoryMovement, getChallanById, getMyBillsWithItemsByCustomer, getMyCustomers, checkSubscriptionStatus, updateChallan, getAvailableMaterialInventory, getDocumentNumberSettings, getNextChallanNo, updateDocumentNumberSettings } from '@/db/api';
 import { Loader2, Plus, Trash2, Crown } from 'lucide-react';
 import type { BillWithItems, DeliveryChallanForm, DeliveryChallanItemForm, Customer, MaterialInventoryMovement } from '@/types';
+import { getNextDocumentNumber, type DocumentNumberMode } from '@/lib/documentNumbers';
 
 const purposeOptions = [
   { value: 'job_work', label: 'Job Work' },
@@ -37,11 +38,17 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
   const [selectedJobChallanNo, setSelectedJobChallanNo] = useState('');
   const [checkedJobOrderItems, setCheckedJobOrderItems] = useState<string[]>([]);
   const [outwardSourceByRow, setOutwardSourceByRow] = useState<Record<number, string>>({});
+  const [challanNumberMode, setChallanNumberMode] = useState<DocumentNumberMode>('serial');
+  const [challanNumber, setChallanNumber] = useState('');
+  const [challanNumberPreview, setChallanNumberPreview] = useState('');
+  const [numberSettingsLoading, setNumberSettingsLoading] = useState(true);
+  const [numberSettingsBusy, setNumberSettingsBusy] = useState(false);
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
 
   const form = useForm<DeliveryChallanForm>({
     defaultValues: {
+      company_challan_no: '',
       challan_date: new Date().toISOString().split('T')[0],
       place_of_supply: '',
       party_name: '',
@@ -73,10 +80,40 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
     if (isEdit && id) loadChallan(id);
   }, [isEdit, id]);
 
+  useEffect(() => {
+    if (isEdit) return;
+    let active = true;
+
+    const loadNumberSettings = async () => {
+      try {
+        const settings = await getDocumentNumberSettings();
+        const preview = settings.challan_mode === 'serial'
+          ? await getNextChallanNo(settings.challan_last_number)
+          : '';
+        if (!active) return;
+        setChallanNumberMode(settings.challan_mode);
+        setChallanNumber('');
+        setChallanNumberPreview(preview);
+      } catch (error) {
+        console.error('Failed to load delivery challan number settings:', error);
+        toast.error('Could not load delivery challan number settings');
+      } finally {
+        if (active) setNumberSettingsLoading(false);
+      }
+    };
+
+    void loadNumberSettings();
+    return () => {
+      active = false;
+    };
+  }, [isEdit]);
+
   const loadChallan = async (challanId: string) => {
     try {
       const challan = await getChallanById(challanId);
+      setChallanNumber(challan.challan_no);
       form.reset({
+        company_challan_no: challan.company_challan_no || '',
         challan_date: challan.challan_date,
         place_of_supply: challan.place_of_supply,
         party_name: challan.party_name,
@@ -226,6 +263,11 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
   };
 
   const onSubmit = async (data: DeliveryChallanForm) => {
+    if (!isEdit && numberSettingsLoading) return;
+    if (!isEdit && challanNumberMode === 'manual' && !challanNumber.trim()) {
+      toast.error('Delivery challan number is required in manual mode');
+      return;
+    }
     if (data.items.length === 0) {
       toast.error('Please add at least one item');
       return;
@@ -243,7 +285,9 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
 
     setLoading(true);
     try {
-      const challan = isEdit && id ? await updateChallan(id, data) : await createChallan(data);
+      const challan = isEdit && id
+        ? await updateChallan(id, data, challanNumber)
+        : await createChallan(data, challanNumberMode === 'manual' ? challanNumber : undefined);
       if (!isEdit) {
         try {
           for (const [rowIndex, challanItem] of data.items.entries()) {
@@ -296,6 +340,35 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
       toast.error(error.message || 'Failed to create delivery challan');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const toggleChallanNumberMode = async () => {
+    setNumberSettingsBusy(true);
+    try {
+      if (challanNumberMode === 'serial') {
+        await updateDocumentNumberSettings({ challan_mode: 'manual' });
+        setChallanNumberMode('manual');
+        setChallanNumber('');
+      } else {
+        const currentNumber = challanNumber.trim();
+        if (!currentNumber) {
+          toast.error('Enter a delivery challan number before switching to serial mode');
+          return;
+        }
+        const nextNumber = getNextDocumentNumber(currentNumber);
+        await updateDocumentNumberSettings({
+          challan_mode: 'serial',
+          challan_last_number: currentNumber,
+        });
+        setChallanNumberMode('serial');
+        setChallanNumberPreview(nextNumber);
+      }
+    } catch (error) {
+      console.error('Failed to update delivery challan number mode:', error);
+      toast.error(error instanceof Error ? error.message : 'Could not update delivery challan number mode');
+    } finally {
+      setNumberSettingsBusy(false);
     }
   };
 
@@ -404,6 +477,45 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                   )}
                 />
               </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <div className="space-y-2">
+                  <label htmlFor="delivery-challan-number" className="text-sm font-medium">Delivery Challan No. *</label>
+                  <Input
+                    id="delivery-challan-number"
+                    value={isEdit || challanNumberMode === 'manual' ? challanNumber : challanNumberPreview}
+                    onChange={(event) => setChallanNumber(event.target.value)}
+                    placeholder={challanNumberMode === 'manual' || isEdit ? 'Enter delivery challan number' : 'Generating challan number...'}
+                    readOnly={!isEdit && challanNumberMode === 'serial'}
+                    disabled={!isEdit && (numberSettingsLoading || numberSettingsBusy)}
+                    required
+                  />
+                </div>
+                {!isEdit && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void toggleChallanNumberMode()}
+                    disabled={numberSettingsLoading || numberSettingsBusy}
+                  >
+                    {challanNumberMode === 'serial' ? 'Convert to manual' : 'Convert to serial'}
+                  </Button>
+                )}
+              </div>
+
+              <FormField
+                control={form.control}
+                name="company_challan_no"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Company Challan No. (Optional)</FormLabel>
+                    <FormControl>
+                      <Input {...field} value={field.value || ''} placeholder="Enter company challan number" />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
               <FormField
                 control={form.control}
@@ -763,7 +875,7 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
             <Button type="button" variant="outline" onClick={() => navigate('/delivery-challans')}>
               Cancel
             </Button>
-            <Button type="submit" disabled={loading}>
+            <Button type="submit" disabled={loading || (!isEdit && numberSettingsLoading)}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Create Delivery Challan
             </Button>

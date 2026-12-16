@@ -11,6 +11,15 @@ export type PurchaseOrderClassification = 'expense' | 'stock';
 export type GstType = 'cgst_sgst' | 'igst';
 export type UnitType = string;
 export type BillNotesFormat = 'paragraph' | 'bullet';
+export type DocumentNumberMode = 'manual' | 'serial';
+
+export interface DocumentNumberSettings {
+  user_id: string;
+  invoice_mode: DocumentNumberMode;
+  invoice_last_number: string | null;
+  challan_mode: DocumentNumberMode;
+  challan_last_number: string | null;
+}
 
 export interface Profile {
   id: string;
@@ -119,6 +128,7 @@ export interface Bill {
   customer_email: string | null;
   po_number: string | null;
   delivery_challan_no: string | null;
+  company_challan_no: string | null;
   delivery_challan_date: string | null;
   gst_type: GstType;
   subtotal: number;
@@ -451,6 +461,7 @@ export interface BillForm {
   bill_date: string;
   po_number?: string;
   delivery_challan_no?: string;
+  company_challan_no?: string;
   delivery_challan_date?: string;
   gst_type: GstType;
   tcs_applicable: boolean;
@@ -613,6 +624,7 @@ export interface DeliveryChallan {
   id: string;
   user_id: string;
   challan_no: string;
+  company_challan_no: string | null;
   challan_date: string;
   place_of_supply: string;
   party_name: string;
@@ -641,6 +653,7 @@ export interface DeliveryChallanWithItems extends DeliveryChallan {
 }
 
 export interface DeliveryChallanForm {
+  company_challan_no?: string;
   challan_date: string;
   place_of_supply: string;
   party_name: string;

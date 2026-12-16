@@ -95,6 +95,12 @@ const BillCopy = ({ bill, company, copyType }: { bill: BillWithItems; company: C
               <span className="text-sm font-bold text-gray-900">{bill.delivery_challan_no}</span>
             </div>
           )}
+          {bill.company_challan_no && (
+            <div className="flex justify-end gap-2">
+              <span className="text-sm font-semibold text-gray-500">Company Challan No:</span>
+              <span className="text-sm font-bold text-gray-900">{bill.company_challan_no}</span>
+            </div>
+          )}
           {bill.delivery_challan_date && (
             <div className="flex justify-end gap-2">
               <span className="text-sm font-semibold text-gray-500">Delivery Challan Date:</span>

@@ -5,7 +5,7 @@ import { getChallanById } from '@/db/api';
 import { getMyCompany } from '@/db/api';
 import { checkSubscriptionStatus } from '@/db/api';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Printer, ArrowLeft, Download } from 'lucide-react';
+import { Printer, ArrowLeft, Download, Pencil } from 'lucide-react';
 import { useReactToPrint } from 'react-to-print';
 import { Watermark } from '@/components/ui/watermark';
 import { useAuth } from '@/contexts/AuthContext';
@@ -81,6 +81,13 @@ const ChallanCopy = ({ challan, company, copyType }: { challan: DeliveryChallanW
         <span className="text-sm font-semibold text-gray-500">Challan No:</span>
         <span className="text-sm font-bold text-gray-900">{challan.challan_no}</span>
       </div>
+
+      {challan.company_challan_no && (
+        <div className="flex justify-end gap-4">
+          <span className="text-sm font-semibold text-gray-500">Company Challan No:</span>
+          <span className="text-sm font-bold text-gray-900">{challan.company_challan_no}</span>
+        </div>
+      )}
 
       <div className="flex justify-end gap-4">
         <span className="text-sm font-semibold text-gray-500">Date:</span>
@@ -357,7 +364,10 @@ export default function ViewChallanPage() {
           Back to Delivery Challans
         </Button>
         <div className="flex flex-col sm:flex-row gap-2">
-          
+          <Button variant="outline" onClick={() => navigate(`/delivery-challans/${id}/edit`)} className="w-full sm:w-auto">
+            <Pencil className="h-4 w-4 mr-2" />
+            Edit Challan
+          </Button>
           <Button onClick={handlePrint} className="w-full sm:w-auto">
             <Printer className="h-4 w-4 mr-2" />
             Print Challan

@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 import { getMyCompany, createOrUpdateCompany } from '@/db/api';
 import { supabase } from '@/db/supabase';
 import type { CompanyForm } from '@/types';
-import { Building2, Landmark, Loader2, ShieldCheck } from 'lucide-react';
+import { Building2, Landmark, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import { verifyGstNumber, type GstQuota } from '@/lib/gstVerification';
 
 export default function CompanySetupPage() {
@@ -19,6 +19,7 @@ export default function CompanySetupPage() {
   const [existingCompany, setExistingCompany] = useState<any>(null);
   const navigate = useNavigate();
   const [uploadingImage, setUploadingImage] = useState<'logo_url' | 'signature_url' | 'stamp_url' | null>(null);
+  const [deletingImage, setDeletingImage] = useState<'logo_url' | 'signature_url' | 'stamp_url' | null>(null);
   const [agreeToDataSecurity, setAgreeToDataSecurity] = useState(false);
   const [verifyingGST, setVerifyingGST] = useState(false);
   const [gstQuota, setGstQuota] = useState<GstQuota | null>(null);
@@ -148,6 +149,41 @@ export default function CompanySetupPage() {
       toast.error(error.message || `Failed to upload ${label.toLowerCase()}`);
     } finally {
       setUploadingImage(null);
+    }
+  };
+
+  const handleImageDelete = async (
+    field: 'logo_url' | 'signature_url' | 'stamp_url',
+    label: string,
+  ) => {
+    const imageUrl = form.getValues(field);
+    if (!imageUrl) return;
+
+    setDeletingImage(field);
+    try {
+      const bucket = 'aexewhy21fr5_company_logos';
+      const bucketPath = `/storage/v1/object/public/${bucket}/`;
+      const encodedPath = new URL(imageUrl).pathname.split(bucketPath)[1];
+      if (!encodedPath) throw new Error(`Could not locate the uploaded ${label.toLowerCase()} file`);
+
+      const { error: deleteError } = await supabase.storage
+        .from(bucket)
+        .remove([decodeURIComponent(encodedPath)]);
+      if (deleteError) throw deleteError;
+
+      const updatedCompanyData: CompanyForm = { ...form.getValues(), [field]: null };
+      if (existingCompany) {
+        const updatedCompany = await createOrUpdateCompany(updatedCompanyData);
+        setExistingCompany(updatedCompany);
+      }
+
+      form.setValue(field, null, { shouldDirty: true });
+      toast.success(`${label} deleted successfully`);
+    } catch (error) {
+      console.error(`Failed to delete ${label.toLowerCase()}:`, error);
+      toast.error(error instanceof Error ? error.message : `Failed to delete ${label.toLowerCase()}`);
+    } finally {
+      setDeletingImage(null);
     }
   };
 
@@ -408,13 +444,27 @@ export default function CompanySetupPage() {
                       className="h-20 w-20 rounded-lg border bg-white object-contain p-1"
                     />
                   )}
+                  <div className="flex flex-wrap items-center gap-2">
                   <Input
                     type="file"
                     accept="image/*"
                     onChange={(e) => handleImageUpload(e, 'logo_url', 'Logo')}
-                    disabled={uploadingImage !== null}
+                    disabled={uploadingImage !== null || deletingImage !== null}
                     className="max-w-md bg-background"
                   />
+                  {form.watch('logo_url') && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleImageDelete('logo_url', 'Logo')}
+                      disabled={uploadingImage !== null || deletingImage !== null}
+                    >
+                      {deletingImage === 'logo_url' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+                      Delete
+                    </Button>
+                  )}
+                  </div>
                 </div>
                 {uploadingImage === 'logo_url' && <p className="text-sm text-primary">Uploading logo...</p>}
               </div>
@@ -433,13 +483,27 @@ export default function CompanySetupPage() {
                         className="h-16 w-32 rounded-lg border bg-white object-contain p-1"
                       />
                     )}
-                    <Input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleImageUpload(e, 'signature_url', 'Signature')}
-                      disabled={uploadingImage !== null}
-                      className="max-w-md bg-background"
-                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleImageUpload(e, 'signature_url', 'Signature')}
+                        disabled={uploadingImage !== null || deletingImage !== null}
+                        className="max-w-md bg-background"
+                      />
+                      {form.watch('signature_url') && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleImageDelete('signature_url', 'Signature')}
+                          disabled={uploadingImage !== null || deletingImage !== null}
+                        >
+                          {deletingImage === 'signature_url' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+                          Delete
+                        </Button>
+                      )}
+                    </div>
                   </div>
                   {uploadingImage === 'signature_url' && <p className="text-sm text-primary">Uploading signature...</p>}
                 </div>
@@ -457,13 +521,27 @@ export default function CompanySetupPage() {
                         className="h-20 w-20 rounded-lg border bg-white object-contain p-1"
                       />
                     )}
-                    <Input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleImageUpload(e, 'stamp_url', 'Stamp')}
-                      disabled={uploadingImage !== null}
-                      className="max-w-md bg-background"
-                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleImageUpload(e, 'stamp_url', 'Stamp')}
+                        disabled={uploadingImage !== null || deletingImage !== null}
+                        className="max-w-md bg-background"
+                      />
+                      {form.watch('stamp_url') && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleImageDelete('stamp_url', 'Stamp')}
+                          disabled={uploadingImage !== null || deletingImage !== null}
+                        >
+                          {deletingImage === 'stamp_url' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+                          Delete
+                        </Button>
+                      )}
+                    </div>
                   </div>
                   {uploadingImage === 'stamp_url' && <p className="text-sm text-primary">Uploading stamp...</p>}
                 </div>
@@ -496,7 +574,7 @@ export default function CompanySetupPage() {
               )}
 
               <div className="flex flex-col-reverse gap-3 border-t pt-6 sm:flex-row sm:justify-end">
-                <Button type="submit" disabled={loading || uploadingImage !== null || verifyingGST} className="sm:min-w-40">
+                <Button type="submit" disabled={loading || uploadingImage !== null || deletingImage !== null || verifyingGST} className="sm:min-w-40">
                   {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                   {existingCompany ? 'Update Company' : 'Complete Setup'}
                 </Button>

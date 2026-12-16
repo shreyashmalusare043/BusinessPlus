@@ -15,7 +15,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
-import { createBill, createOutwardForBill, getAvailableInwardItems, updateBill, getMyCustomers, createCustomer, checkSubscriptionStatus, getBillById, getMyCompany, getMyChallansWithItemsByParty } from '@/db/api';
+import { createBill, createOutwardForBill, getAvailableInwardItems, updateBill, getMyCustomers, createCustomer, checkSubscriptionStatus, getBillById, getMyCompany, getMyChallansWithItemsByParty, getDocumentNumberSettings, getNextBillNo, updateDocumentNumberSettings } from '@/db/api';
 import { supabase } from '@/db/supabase';
 import { ChevronDown, Loader2, Plus, Trash2, UserPlus, Crown } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -24,6 +24,7 @@ import type { Bill, BillForm, BillItemForm, Customer, BillWithItems, AvailableIn
 import { createBillPdfBase64 } from '@/lib/paymentEmail';
 import GstVerificationControls from '@/components/common/GstVerificationControls';
 import type { GstVerificationResult } from '@/lib/gstVerification';
+import { getNextDocumentNumber, type DocumentNumberMode } from '@/lib/documentNumbers';
 
 const BILL_ITEM_UNITS = ['Nos', 'Ltr', 'Kg', 'MT'];
 
@@ -46,6 +47,11 @@ export default function CreateBillPage() {
   const [addedChallanItems, setAddedChallanItems] = useState<string[]>([]);
   const [outwardMeta, setOutwardMeta] = useState<Record<number, { status: 'pending' | 'in_process' | 'rejected'; remark: string }>>({});
   const [openUnitIndex, setOpenUnitIndex] = useState<number | null>(null);
+  const [invoiceNumberMode, setInvoiceNumberMode] = useState<DocumentNumberMode>('serial');
+  const [invoiceNumber, setInvoiceNumber] = useState('');
+  const [invoiceNumberPreview, setInvoiceNumberPreview] = useState('');
+  const [numberSettingsLoading, setNumberSettingsLoading] = useState(true);
+  const [numberSettingsBusy, setNumberSettingsBusy] = useState(false);
   const navigate = useNavigate();
   const { id, draftId } = useParams<{ id: string; draftId: string }>();
   const draftIdRef = useRef<string | null>(draftId || null);
@@ -62,6 +68,7 @@ export default function CreateBillPage() {
       bill_date: new Date().toISOString().split('T')[0],
       po_number: '',
       delivery_challan_no: '',
+      company_challan_no: '',
       delivery_challan_date: '',
       gst_type: 'cgst_sgst',
       tcs_applicable: false,
@@ -104,6 +111,34 @@ export default function CreateBillPage() {
       loadBill(id);
     }
   }, [id]);
+
+  useEffect(() => {
+    if (isEdit || !user?.id) return;
+    let active = true;
+
+    const loadNumberSettings = async () => {
+      try {
+        const settings = await getDocumentNumberSettings();
+        const preview = settings.invoice_mode === 'serial'
+          ? await getNextBillNo(settings.invoice_last_number)
+          : '';
+        if (!active) return;
+        setInvoiceNumberMode(settings.invoice_mode);
+        setInvoiceNumber('');
+        setInvoiceNumberPreview(preview);
+      } catch (error) {
+        console.error('Failed to load invoice number settings:', error);
+        toast.error('Could not load invoice number settings');
+      } finally {
+        if (active) setNumberSettingsLoading(false);
+      }
+    };
+
+    void loadNumberSettings();
+    return () => {
+      active = false;
+    };
+  }, [isEdit, user?.id]);
 
   useEffect(() => {
     if (!draftId || !user?.id || restoredDraftId.current === draftId) return;
@@ -193,6 +228,7 @@ export default function CreateBillPage() {
       
       setEditingBill(bill);
       setShowPoNumber(Boolean(bill.po_number));
+      setInvoiceNumber(bill.bill_no);
       
       // Populate form with bill data
       form.reset({
@@ -203,6 +239,7 @@ export default function CreateBillPage() {
         bill_date: bill.bill_date,
         po_number: bill.po_number || '',
         delivery_challan_no: bill.delivery_challan_no || '',
+        company_challan_no: bill.company_challan_no || '',
         delivery_challan_date: bill.delivery_challan_date || '',
         gst_type: bill.gst_type as 'cgst_sgst' | 'igst',
         tcs_applicable: bill.tcs_applicable,
@@ -422,11 +459,16 @@ export default function CreateBillPage() {
       toast.error('Please add at least one item');
       return;
     }
+    if (!isEdit && numberSettingsLoading) return;
+    if (!isEdit && invoiceNumberMode === 'manual' && !invoiceNumber.trim()) {
+      toast.error('Invoice number is required in manual mode');
+      return;
+    }
 
     setLoading(true);
     try {
       if (isEdit && id && editingBill) {
-        const bill = await updateBill(id, data, editingBill.bill_items);
+        const bill = await updateBill(id, data, editingBill.bill_items, invoiceNumber);
         await saveInventoryOutward(data, bill);
         if (data.payment_reminder === 'now') {
           try {
@@ -440,7 +482,7 @@ export default function CreateBillPage() {
         toast.success(data.payment_reminder === 'now' ? 'Bill updated and payment reminder sent' : 'Bill updated successfully');
         navigate(`/bills/${id}`);
       } else {
-        const bill = await createBill(data);
+        const bill = await createBill(data, invoiceNumberMode === 'manual' ? invoiceNumber : undefined);
         await saveInventoryOutward(data, bill);
         if (draftIdRef.current && user?.id) {
           deleteBillDraft(user.id, draftIdRef.current);
@@ -462,6 +504,35 @@ export default function CreateBillPage() {
       toast.error(error.message || (isEdit ? 'Failed to update bill' : 'Failed to create bill'));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const toggleInvoiceNumberMode = async () => {
+    setNumberSettingsBusy(true);
+    try {
+      if (invoiceNumberMode === 'serial') {
+        await updateDocumentNumberSettings({ invoice_mode: 'manual' });
+        setInvoiceNumberMode('manual');
+        setInvoiceNumber('');
+      } else {
+        const currentNumber = invoiceNumber.trim();
+        if (!currentNumber) {
+          toast.error('Enter an invoice number before switching to serial mode');
+          return;
+        }
+        const nextNumber = getNextDocumentNumber(currentNumber);
+        await updateDocumentNumberSettings({
+          invoice_mode: 'serial',
+          invoice_last_number: currentNumber,
+        });
+        setInvoiceNumberMode('serial');
+        setInvoiceNumberPreview(nextNumber);
+      }
+    } catch (error) {
+      console.error('Failed to update invoice number mode:', error);
+      toast.error(error instanceof Error ? error.message : 'Could not update invoice number mode');
+    } finally {
+      setNumberSettingsBusy(false);
     }
   };
 
@@ -751,6 +822,45 @@ export default function CreateBillPage() {
                   )}
                 />
               </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <div className="space-y-2">
+                  <label htmlFor="invoice-number" className="text-sm font-medium">Invoice No. *</label>
+                  <Input
+                    id="invoice-number"
+                    value={isEdit || invoiceNumberMode === 'manual' ? invoiceNumber : invoiceNumberPreview}
+                    onChange={(event) => setInvoiceNumber(event.target.value)}
+                    placeholder={invoiceNumberMode === 'manual' || isEdit ? 'Enter invoice number' : 'Generating invoice number...'}
+                    readOnly={!isEdit && invoiceNumberMode === 'serial'}
+                    disabled={!isEdit && (numberSettingsLoading || numberSettingsBusy)}
+                    required
+                  />
+                </div>
+                {!isEdit && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void toggleInvoiceNumberMode()}
+                    disabled={numberSettingsLoading || numberSettingsBusy}
+                  >
+                    {invoiceNumberMode === 'serial' ? 'Convert to manual' : 'Convert to serial'}
+                  </Button>
+                )}
+              </div>
+
+              <FormField
+                control={form.control}
+                name="company_challan_no"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Company Challan No. (Optional)</FormLabel>
+                    <FormControl>
+                      <Input {...field} value={field.value || ''} placeholder="Enter company challan number" />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
               {/* P.O. Number Section */}
               <div className="space-y-4">
@@ -1479,7 +1589,7 @@ export default function CreateBillPage() {
             <Button type="button" variant="outline" onClick={handleCancel} className="w-full sm:w-auto">
               Cancel
             </Button>
-            <Button type="submit" disabled={loading} className="w-full sm:w-auto">
+            <Button type="submit" disabled={loading || (!isEdit && numberSettingsLoading)} className="w-full sm:w-auto">
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {isEdit ? 'Update Bill' : 'Create Bill'}
             </Button>
