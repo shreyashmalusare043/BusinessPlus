@@ -157,7 +157,7 @@ export async function createOrUpdateCompany(companyData: CompanyForm): Promise<C
 }
 
 // ============ Bill APIs ============
-export async function getMyBills(limit = 100, offset = 0): Promise<Bill[]> {
+export async function getMyBills(limit = 1000, offset = 0): Promise<Bill[]> {
   const { data, error } = await supabase
     .from('bills')
     .select('*')
@@ -168,6 +168,22 @@ export async function getMyBills(limit = 100, offset = 0): Promise<Bill[]> {
 
   if (error) throw error;
   return Array.isArray(data) ? data : [];
+}
+
+export async function getAllMyBills(): Promise<Bill[]> {
+  const pageSize = 1000;
+  const bills: Bill[] = [];
+  let offset = 0;
+
+  while (true) {
+    const page = await getMyBills(pageSize, offset);
+    bills.push(...page);
+
+    if (page.length < pageSize) break;
+    offset += page.length;
+  }
+
+  return bills;
 }
 
 export async function getMyBillsWithItemsByCustomer(customerName: string): Promise<BillWithItems[]> {

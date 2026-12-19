@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/contexts/AuthContext';
-import { getBillById, getBillsByDateRange, getBillsByPaymentDateRange, getMyBills, getMyCompany, getMyCustomers, updateBillPaymentStatus } from '@/db/api';
+import { getAllMyBills, getBillById, getBillsByDateRange, getBillsByPaymentDateRange, getMyCompany, getMyCustomers, updateBillPaymentStatus } from '@/db/api';
 import { getBillDrafts } from '@/lib/billDrafts';
 import { supabase } from '@/db/supabase';
 import type { Bill, Customer } from '@/types';
@@ -122,7 +122,7 @@ export default function BillListPage() {
 
   const loadBills = async () => {
     try {
-      const data = await getMyBills();
+      const data = await getAllMyBills();
       setBills(data);
     } catch (error) {
       console.error('Failed to load bills:', error);
