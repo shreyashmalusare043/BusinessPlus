@@ -298,12 +298,8 @@ export default function MaterialInventoryPage() {
   const switchTab = (value: string) => {
     const movementType = value as 'in' | 'out';
     const currentCategory = form.inventory_category || (activeTab === 'in' ? 'purchase' : 'sales');
-    const inventoryCategory =
-      currentCategory === 'purchase' || currentCategory === 'sales' || currentCategory === 'job_work'
-        ? movementType === 'in' ? 'purchase' : currentCategory === 'job_work' ? 'job_work' : 'sales'
-        : currentCategory;
     setActiveTab(movementType);
-    setForm({ ...emptyForm(movementType), inventory_category: inventoryCategory });
+    setForm({ ...emptyForm(movementType), inventory_category: currentCategory });
     setEditingMovementId(null);
     setShowNewCustomer(false);
   };
@@ -416,9 +412,7 @@ export default function MaterialInventoryPage() {
 
   const changeInventoryCategory = (value: string) => {
     const category = value as MaterialInventoryCategory;
-    const movementType = category === 'purchase' ? 'in' : category === 'sales' || category === 'job_work' ? 'out' : activeTab;
-    setActiveTab(movementType);
-    setForm((current) => ({ ...current, movement_type: movementType, inventory_category: category }));
+    setForm((current) => ({ ...current, inventory_category: category }));
     setShowNewCustomer(false);
   };
 
@@ -464,14 +458,6 @@ export default function MaterialInventoryPage() {
       toast.error('Document number is required for material movements');
       return;
     }
-    if (form.inventory_category === 'purchase' && activeTab !== 'in') {
-      toast.error('Purchase inventory entries must be recorded as Order In');
-      return;
-    }
-    if (form.inventory_category === 'sales' && activeTab !== 'out') {
-      toast.error('Sales inventory entries must be recorded as Order Out');
-      return;
-    }
     setSaving(true);
     try {
       if (editingMovementId) {
@@ -481,8 +467,12 @@ export default function MaterialInventoryPage() {
         await createMaterialInventoryMovement({ ...form, amount: calculatedTotal, material_value: materialValue });
         toast.success(activeTab === 'in' ? 'Material Order In recorded' : 'Material Order Out recorded');
       }
+      setHistoryCategory(form.inventory_category || (activeTab === 'in' ? 'purchase' : 'sales'));
       setEditingMovementId(null);
-      setForm(emptyForm(activeTab));
+      setForm({
+        ...emptyForm(activeTab),
+        inventory_category: form.inventory_category || (activeTab === 'in' ? 'purchase' : 'sales'),
+      });
       await loadMovements();
     } catch (error: any) {
       toast.error(error.message || 'Failed to save material movement');
@@ -787,9 +777,12 @@ export default function MaterialInventoryPage() {
                                               </div>
                                               <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
                                                 <span>{new Date(`${movement.movement_date}T00:00:00`).toLocaleDateString('en-IN')}</span>
+                                                <span className="text-right font-medium text-foreground">
+                                                  {movement.movement_type === 'in' ? 'Inward' : 'Outward'}
+                                                </span>
                                                 {movement.movement_type === 'in' && (
                                                   <span className="text-right">
-                                                    Available: {availableQuantityByMovementId.get(movement.id) ?? Number(movement.quantity)} {movement.unit}
+                                                    Pending / available: {availableQuantityByMovementId.get(movement.id) ?? Number(movement.quantity)} {movement.unit}
                                                   </span>
                                                 )}
                                                 <span>Total: ₹{Number(movement.total_amount || movement.amount || 0).toFixed(2)}</span>
@@ -892,9 +885,12 @@ export default function MaterialInventoryPage() {
                                           </TableCell>
                                           <TableCell className="text-right">
                                             <div>{movement.quantity} {movement.unit}</div>
+                                            <div className="text-xs font-medium text-muted-foreground">
+                                              {movement.movement_type === 'in' ? 'Inward' : 'Outward'}
+                                            </div>
                                             {movement.movement_type === 'in' && (
                                               <div className="text-xs text-muted-foreground">
-                                                Available: {availableQuantityByMovementId.get(movement.id) ?? Number(movement.quantity)} {movement.unit}
+                                                Pending / available: {availableQuantityByMovementId.get(movement.id) ?? Number(movement.quantity)} {movement.unit}
                                               </div>
                                             )}
                                           </TableCell>
