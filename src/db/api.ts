@@ -14,6 +14,7 @@ import type {
   DashboardStats,
   DeliveryChallan,
   DeliveryChallanForm,
+  DeliveryChallanItem,
   DeliveryChallanWithItems,
   DocumentNumberSettings,
   InwardEntry,
@@ -184,6 +185,32 @@ export async function getAllMyBills(): Promise<Bill[]> {
   }
 
   return bills;
+}
+
+export async function getBillItemsForBills(billIds: string[]): Promise<BillItem[]> {
+  if (billIds.length === 0) return [];
+
+  const items: BillItem[] = [];
+  for (let start = 0; start < billIds.length; start += 100) {
+    const ids = billIds.slice(start, start + 100);
+    let offset = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('bill_items')
+        .select('*')
+        .in('bill_id', ids)
+        .order('created_at', { ascending: true })
+        .range(offset, offset + 999);
+
+      if (error) throw error;
+      const page = Array.isArray(data) ? data : [];
+      items.push(...page);
+      if (page.length < 1000) break;
+      offset += page.length;
+    }
+  }
+
+  return items;
 }
 
 export async function getMyBillsWithItemsByCustomer(customerName: string): Promise<BillWithItems[]> {
@@ -455,24 +482,6 @@ export async function createBill(billData: BillForm, manualBillNo?: string): Pro
 
   await updateDocumentNumberSettings({ invoice_last_number: billNo });
 
-  // Update stock quantities (decrement)
-  for (const item of billData.items) {
-    await createMaterialInventoryMovement({
-      movement_type: 'out',
-      movement_date: billData.bill_date,
-      item_name: item.item_name,
-      hsn_code: item.hsn_code,
-      quantity: item.quantity,
-      unit: item.unit,
-      unit_price: item.unit_price,
-      party_name: billData.customer_name,
-      document_number: bill.bill_no,
-      purchase_order_number: billData.po_number || '',
-      document_type: 'bill',
-      notes: billData.po_number ? `PO: ${billData.po_number}` : '',
-    }, { source: 'bill', documentId: bill.id });
-  }
-
   return bill;
 }
 
@@ -742,6 +751,32 @@ export async function getMyPurchaseOrders(limit = 100, offset = 0): Promise<Purc
 
   if (error) throw error;
   return Array.isArray(data) ? data : [];
+}
+
+export async function getPurchaseOrderItemsForOrders(poIds: string[]): Promise<PurchaseOrderItem[]> {
+  if (poIds.length === 0) return [];
+
+  const items: PurchaseOrderItem[] = [];
+  for (let start = 0; start < poIds.length; start += 100) {
+    const ids = poIds.slice(start, start + 100);
+    let offset = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('purchase_order_items')
+        .select('*')
+        .in('po_id', ids)
+        .order('created_at', { ascending: true })
+        .range(offset, offset + 999);
+
+      if (error) throw error;
+      const page = Array.isArray(data) ? data : [];
+      items.push(...page);
+      if (page.length < 1000) break;
+      offset += page.length;
+    }
+  }
+
+  return items;
 }
 
 export async function updatePurchaseOrderPaymentStatus(
@@ -1619,21 +1654,27 @@ export async function getAvailableMaterialInventory(companyName: string): Promis
 
   if (outwardError) throw outwardError;
   const usedByInward = new Map<string, number>();
-  const usedByItem = new Map<string, number>();
+  const legacyUsedByItem = new Map<string, number>();
   (outward || []).forEach((movement) => {
     if (movement.source_inward_id) {
       usedByInward.set(movement.source_inward_id, (usedByInward.get(movement.source_inward_id) || 0) + Number(movement.quantity));
+    } else {
+      legacyUsedByItem.set(movement.item_name, (legacyUsedByItem.get(movement.item_name) || 0) + Number(movement.quantity));
     }
-    usedByItem.set(movement.item_name, (usedByItem.get(movement.item_name) || 0) + Number(movement.quantity));
   });
 
-  return (data || []).filter((movement) => {
-    const used = movement.id ? usedByInward.get(movement.id) || 0 : usedByItem.get(movement.item_name) || 0;
-    return Number(movement.quantity) - used > 0;
-  }).map((movement) => ({
-    ...movement,
-    quantity: Number(movement.quantity) - (movement.id ? usedByInward.get(movement.id) || 0 : usedByItem.get(movement.item_name) || 0),
-  }));
+  const remaining = new Map(legacyUsedByItem);
+  return (data || []).flatMap((movement) => {
+    const remainingAfterLinkedOutward = Math.max(
+      0,
+      Number(movement.quantity) - (usedByInward.get(movement.id) || 0),
+    );
+    const legacyUsed = remaining.get(movement.item_name) || 0;
+    const legacyUsedFromThisEntry = Math.min(remainingAfterLinkedOutward, legacyUsed);
+    remaining.set(movement.item_name, legacyUsed - legacyUsedFromThisEntry);
+    const availableQuantity = remainingAfterLinkedOutward - legacyUsedFromThisEntry;
+    return availableQuantity > 0 ? [{ ...movement, quantity: availableQuantity }] : [];
+  });
 }
 
 export async function getAvailableInwardItems(companyName: string): Promise<AvailableInwardItem[]> {
@@ -2260,6 +2301,32 @@ export async function getMyChallans(): Promise<DeliveryChallan[]> {
 
   if (error) throw error;
   return Array.isArray(data) ? data : [];
+}
+
+export async function getChallanItemsForChallans(challanIds: string[]): Promise<DeliveryChallanItem[]> {
+  if (challanIds.length === 0) return [];
+
+  const items: DeliveryChallanItem[] = [];
+  for (let start = 0; start < challanIds.length; start += 100) {
+    const ids = challanIds.slice(start, start + 100);
+    let offset = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('delivery_challan_items')
+        .select('*')
+        .in('challan_id', ids)
+        .order('created_at', { ascending: true })
+        .range(offset, offset + 999);
+
+      if (error) throw error;
+      const page = Array.isArray(data) ? data : [];
+      items.push(...page);
+      if (page.length < 1000) break;
+      offset += page.length;
+    }
+  }
+
+  return items;
 }
 
 export async function getMyChallansWithItemsByParty(partyName: string): Promise<DeliveryChallanWithItems[]> {

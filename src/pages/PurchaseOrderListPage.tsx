@@ -1,4 +1,4 @@
-import { ChevronDown, CircleDollarSign, Clock3, Download, FileText, Plus, Search, WalletCards, X } from 'lucide-react';
+import { ChevronDown, CircleDollarSign, Clock3, Download, FileText, Plus, WalletCards, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -14,8 +14,9 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { getMyPurchaseOrders, getMySuppliers, getPurchaseOrdersByDateRange, updatePurchaseOrderPaymentStatus } from '@/db/api';
-import type { PurchaseOrder, Supplier } from '@/types';
+import { getMyPurchaseOrders, getMySuppliers, getPurchaseOrderItemsForOrders, getPurchaseOrdersByDateRange, updatePurchaseOrderPaymentStatus } from '@/db/api';
+import type { PurchaseOrder, PurchaseOrderItem, Supplier } from '@/types';
+import DocumentSearchInput from '@/components/common/DocumentSearchInput';
 
 const formatCurrency = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount);
@@ -56,6 +57,7 @@ function PurchaseMetricCard({
 
 export default function PurchaseOrderListPage() {
   const [pos, setPOs] = useState<PurchaseOrder[]>([]);
+  const [poItems, setPOItems] = useState<PurchaseOrderItem[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [loading, setLoading] = useState(true);
   const [exportLoading, setExportLoading] = useState(false);
@@ -78,8 +80,10 @@ export default function PurchaseOrderListPage() {
     try {
       const data = await getMyPurchaseOrders();
       setPOs(data);
+      setPOItems(await getPurchaseOrderItemsForOrders(data.map((po) => po.id)));
     } catch (error) {
       console.error('Failed to load purchase orders:', error);
+      toast.error('Failed to load purchase order items for search');
     } finally {
       setLoading(false);
     }
@@ -93,6 +97,34 @@ export default function PurchaseOrderListPage() {
       console.error('Failed to load suppliers:', error);
     }
   };
+
+  const poItemsByOrderId = useMemo(() => {
+    const itemsByOrderId = new Map<string, PurchaseOrderItem[]>();
+    poItems.forEach((item) => {
+      const items = itemsByOrderId.get(item.po_id) || [];
+      items.push(item);
+      itemsByOrderId.set(item.po_id, items);
+    });
+    return itemsByOrderId;
+  }, [poItems]);
+
+  const searchSuggestions = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return [];
+
+    return pos.flatMap((po) => (poItemsByOrderId.get(po.id) || [])
+      .filter((item) =>
+        [item.item_name, item.hsn_code, item.quantity, item.unit_price, item.line_total]
+          .some((value) => String(value ?? '').toLowerCase().includes(query)),
+      )
+      .map((item) => ({
+        id: item.id,
+        title: item.item_name,
+        detail: `Qty ${item.quantity} · Price ₹${Number(item.unit_price).toFixed(2)} · ${po.po_no}`,
+        documentNumber: po.po_no,
+      })))
+      .slice(0, 8);
+  }, [poItemsByOrderId, pos, searchQuery]);
 
   // Filter and search purchase orders
   const filteredPOs = useMemo(() => {
@@ -122,12 +154,16 @@ export default function PurchaseOrderListPage() {
         po.po_no.toLowerCase().includes(query) ||
         (po.invoice_no && po.invoice_no.toLowerCase().includes(query)) ||
         po.supplier_name.toLowerCase().includes(query) ||
-        po.grand_total.toString().includes(query)
+        po.grand_total.toString().includes(query) ||
+        (poItemsByOrderId.get(po.id) || []).some((item) =>
+          [item.item_name, item.hsn_code, item.quantity, item.unit_price, item.line_total]
+            .some((value) => String(value ?? '').toLowerCase().includes(query)),
+        )
       );
     }
 
     return filtered;
-  }, [pos, selectedSuppliers, paymentStatus, searchQuery, filterFromDate, filterToDate]);
+  }, [poItemsByOrderId, pos, selectedSuppliers, paymentStatus, searchQuery, filterFromDate, filterToDate]);
 
   const purchaseOverview = useMemo(() => {
     const totalAmount = pos.reduce((sum, po) => sum + Number(po.grand_total || 0), 0);
@@ -211,7 +247,11 @@ export default function PurchaseOrderListPage() {
           po.po_no.toLowerCase().includes(query) ||
           (po.invoice_no && po.invoice_no.toLowerCase().includes(query)) ||
           po.supplier_name.toLowerCase().includes(query) ||
-          po.grand_total.toString().includes(query)
+          po.grand_total.toString().includes(query) ||
+          po.purchase_order_items.some((item) =>
+            [item.item_name, item.hsn_code, item.quantity, item.unit_price, item.line_total]
+              .some((value) => String(value ?? '').toLowerCase().includes(query)),
+          )
         );
       }
 
@@ -509,18 +549,14 @@ export default function PurchaseOrderListPage() {
         <CardContent className="px-4 sm:px-6 pb-4 sm:pb-6">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
             <div className="flex-1">
-              <Label htmlFor="search" className="mb-2 block text-xs sm:text-sm">Search orders</Label>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="search"
-                  type="text"
-                  placeholder="Search by PO no, invoice, supplier or amount..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-10 text-sm"
-                />
-              </div>
+              <DocumentSearchInput
+                id="search"
+                label="Search orders"
+                placeholder="Search PO, supplier, product, qty, or price..."
+                value={searchQuery}
+                suggestions={searchSuggestions}
+                onChange={setSearchQuery}
+              />
             </div>
 
             <div className="flex-1">
@@ -649,7 +685,110 @@ export default function PurchaseOrderListPage() {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border">
+            <>
+              <div className="space-y-3 md:hidden">
+                <div className="flex items-center justify-between rounded-lg bg-muted/40 px-3 py-2 text-sm">
+                  <span className="text-muted-foreground">{filteredPOs.length} purchase orders</span>
+                  <span className="font-semibold tabular-nums">
+                    {formatCurrency(filteredPOs.reduce((sum, po) => sum + Number(po.grand_total || 0), 0))}
+                  </span>
+                </div>
+                {filteredPOs.map((po) => (
+                  <article key={po.id} className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          className="break-words text-left font-semibold text-primary hover:underline"
+                          onClick={() => navigate(`/purchase-orders/${po.id}`)}
+                        >
+                          {po.po_no}
+                        </button>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {new Date(po.po_date).toLocaleDateString('en-IN')}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-semibold tabular-nums">{formatCurrency(Number(po.grand_total || 0))}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          GST {formatCurrency(Number(po.total_cgst || 0) + Number(po.total_sgst || 0) + Number(po.total_igst || 0))}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-2.5 border-t pt-3">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-100 text-[11px] font-bold text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+                        {po.supplier_name.slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="min-w-0 break-words text-sm font-medium">{po.supplier_name}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 border-t pt-3 text-sm">
+                      <div className="min-w-0">
+                        <p className="text-xs text-muted-foreground">Invoice</p>
+                        <p className="break-words">{po.invoice_no || '-'}</p>
+                      </div>
+                      {po.payment_status === 'partially_paid' && (
+                        <div className="min-w-0 text-right">
+                          <p className="text-xs text-muted-foreground">Paid / Due</p>
+                          <p className="text-xs">
+                            {formatCurrency(Number(po.amount_paid || 0))} / {formatCurrency(Math.max(0, Number(po.grand_total || 0) - Number(po.amount_paid || 0)))}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                    <div className="grid gap-3 border-t pt-3 sm:grid-cols-2">
+                      <div className="min-w-0 space-y-1">
+                        <Label className="text-xs text-muted-foreground">Payment status</Label>
+                        <Select
+                          value={po.payment_status || 'unpaid'}
+                          onValueChange={(value) => handlePaymentStatusChange(po.id, value as 'paid' | 'unpaid')}
+                        >
+                          <SelectTrigger className={`h-10 w-full text-xs ${
+                            po.payment_status === 'paid'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
+                              : po.payment_status === 'partially_paid'
+                                ? 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300'
+                                : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300'
+                          }`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="paid">Paid</SelectItem>
+                            <SelectItem value="unpaid">Unpaid</SelectItem>
+                            <SelectItem value="partially_paid" disabled>Partially paid · record in Ledger</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <Label className="text-xs text-muted-foreground">Paid date</Label>
+                        {po.payment_status === 'paid' ? (
+                          <Input
+                            type="date"
+                            value={po.payment_confirmed_at?.slice(0, 10) || ''}
+                            onChange={(event) => handlePaymentDateChange(po.id, event.target.value)}
+                            className="h-10 text-xs"
+                            aria-label={`Paid date for purchase order ${po.po_no}`}
+                          />
+                        ) : po.payment_status === 'partially_paid' && po.payment_confirmed_at ? (
+                          <p className="flex h-10 items-center text-sm text-muted-foreground">
+                            {new Date(`${po.payment_confirmed_at.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN')}
+                          </p>
+                        ) : (
+                          <p className="flex h-10 items-center text-sm text-muted-foreground">Not paid</p>
+                        )}
+                      </div>
+                    </div>
+                    <Button
+                      variant="outline"
+                      onClick={() => navigate(`/purchase-orders/${po.id}`)}
+                      className="h-10 w-full rounded-lg"
+                    >
+                      View purchase order
+                    </Button>
+                  </article>
+                ))}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-lg border md:block">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -761,7 +900,8 @@ export default function PurchaseOrderListPage() {
                   </TableRow>
                 </TableBody>
               </Table>
-            </div>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

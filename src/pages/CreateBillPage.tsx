@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
+import ResponsiveCompanySelect from '@/components/common/ResponsiveCompanySelect';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
@@ -15,7 +16,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
-import { createBill, createOutwardForBill, getAvailableInwardItems, updateBill, getMyCustomers, createCustomer, checkSubscriptionStatus, getBillById, getMyCompany, getMyChallansWithItemsByParty, getDocumentNumberSettings, getNextBillNo, updateDocumentNumberSettings } from '@/db/api';
+import { createBill, getAvailableInwardItems, updateBill, getMyCustomers, createCustomer, checkSubscriptionStatus, getBillById, getMyCompany, getMyChallansWithItemsByParty, getDocumentNumberSettings, getNextBillNo, updateDocumentNumberSettings } from '@/db/api';
 import { supabase } from '@/db/supabase';
 import { ChevronDown, Loader2, Plus, Trash2, UserPlus, Crown } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -45,7 +46,6 @@ export default function CreateBillPage() {
   const [selectedChallan, setSelectedChallan] = useState<DeliveryChallanWithItems | null>(null);
   const [selectedChallanItems, setSelectedChallanItems] = useState<string[]>([]);
   const [addedChallanItems, setAddedChallanItems] = useState<string[]>([]);
-  const [outwardMeta, setOutwardMeta] = useState<Record<number, { status: 'pending' | 'in_process' | 'rejected'; remark: string }>>({});
   const [openUnitIndex, setOpenUnitIndex] = useState<number | null>(null);
   const [invoiceNumberMode, setInvoiceNumberMode] = useState<DocumentNumberMode>('serial');
   const [invoiceNumber, setInvoiceNumber] = useState('');
@@ -322,13 +322,6 @@ export default function CreateBillPage() {
     form.setValue(`items.${index}.unit_price`, Number(inventory.material_rate));
   };
 
-  const updateOutwardMeta = (index: number, field: 'status' | 'remark', value: string) => {
-    setOutwardMeta((current) => ({
-      ...current,
-      [index]: { status: current[index]?.status || 'pending', remark: current[index]?.remark || '', [field]: value },
-    }));
-  };
-
   const handleAddNewCustomer = async (data: any) => {
     try {
       const newCustomer = await createCustomer(data);
@@ -469,7 +462,6 @@ export default function CreateBillPage() {
     try {
       if (isEdit && id && editingBill) {
         const bill = await updateBill(id, data, editingBill.bill_items, invoiceNumber);
-        await saveInventoryOutward(data, bill);
         if (data.payment_reminder === 'now') {
           try {
             await sendPaymentReminderEmail(bill);
@@ -483,7 +475,6 @@ export default function CreateBillPage() {
         navigate(`/bills/${id}`);
       } else {
         const bill = await createBill(data, invoiceNumberMode === 'manual' ? invoiceNumber : undefined);
-        await saveInventoryOutward(data, bill);
         if (draftIdRef.current && user?.id) {
           deleteBillDraft(user.id, draftIdRef.current);
           draftIdRef.current = null;
@@ -550,34 +541,6 @@ export default function CreateBillPage() {
     navigate('/bills');
   };
 
-  const saveInventoryOutward = async (data: BillForm, bill: Bill) => {
-    const rows = Object.entries(selectedInventory);
-    for (const [indexText, inventory] of rows) {
-      const index = Number(indexText);
-      const item = data.items[index];
-      if (!item) continue;
-      const quantityChanged = Number(item.quantity) !== Number(inventory.available_qty);
-      const rateChanged = Number(item.unit_price) !== Number(inventory.material_rate);
-      const meta = outwardMeta[index];
-      if (Number(item.quantity) > Number(inventory.available_qty)) {
-        throw new Error(`${inventory.product_name || inventory.description} quantity cannot exceed available inward quantity (${inventory.available_qty})`);
-      }
-      if ((quantityChanged || rateChanged) && (!meta?.status || !meta.remark.trim())) {
-        throw new Error(`Please select status and add a remark for ${inventory.product_name || inventory.description}`);
-      }
-      await createOutwardForBill({
-        billId: bill.id,
-        billNo: bill.bill_no,
-        outwardDate: data.bill_date,
-        inwardId: inventory.inward_id,
-        inwardItemId: inventory.id,
-        quantity: Number(item.quantity),
-        exceptionStatus: meta?.status || 'completed',
-        exceptionRemark: String(meta?.remark ?? ''),
-      });
-    }
-  };
-
   const sendPaymentReminderEmail = async (bill: Bill) => {
     if (!bill.customer_email) {
       throw new Error('Customer email is required to send a payment reminder');
@@ -641,7 +604,7 @@ export default function CreateBillPage() {
 
       {/* Add New Customer Dialog - Outside main form */}
       <Dialog open={showNewCustomerDialog} onOpenChange={setShowNewCustomerDialog}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>Add New Customer</DialogTitle>
             <DialogDescription>Enter customer details to add them to your list</DialogDescription>
@@ -707,7 +670,7 @@ export default function CreateBillPage() {
                   </FormItem>
                 )}
               />
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <FormField
                   control={newCustomerForm.control}
                   name="contact_person"
@@ -772,18 +735,13 @@ export default function CreateBillPage() {
                   <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
                     Select Customer
                   </label>
-                  <Select value={selectedCustomerId} onValueChange={handleCustomerSelect}>
-                    <SelectTrigger className="mt-2">
-                      <SelectValue placeholder="Select a customer or add new" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {customers.map((customer) => (
-                        <SelectItem key={customer.id} value={customer.id}>
-                          {customer.company_name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <ResponsiveCompanySelect
+                    value={selectedCustomerId}
+                    onValueChange={handleCustomerSelect}
+                    options={customers.map((customer) => ({ value: customer.id, label: customer.company_name }))}
+                    placeholder="Select a customer or add new"
+                    title="Select customer / shop"
+                  />
                 </div>
                 <Button type="button" variant="outline" className="sm:mt-6 w-full sm:w-auto" onClick={() => setShowNewCustomerDialog(true)}>
                   <UserPlus className="h-4 w-4 mr-2" />
@@ -1203,8 +1161,8 @@ export default function CreateBillPage() {
             <CardContent>
               <div className="overflow-x-auto -mx-4 px-4 md:mx-0 md:px-0">
                 <div className="inline-block min-w-full align-middle">
-                  <Table className="w-full min-w-[900px] table-fixed">
-                    <colgroup>
+                  <Table className="w-full min-w-0 table-fixed max-md:block md:min-w-[900px]">
+                    <colgroup className="max-md:hidden">
                       <col className={form.watch('gst_type') === 'cgst_sgst' ? 'w-[36%]' : 'w-[42%]'} />
                       <col className="w-[9%]" />
                       <col className="w-[7%]" />
@@ -1221,7 +1179,7 @@ export default function CreateBillPage() {
                       <col className="w-[12%]" />
                       <col className="w-[7%]" />
                     </colgroup>
-                    <TableHeader>
+                    <TableHeader className="max-md:hidden">
                       <TableRow>
                         <TableHead className="whitespace-normal">Item Name</TableHead>
                         <TableHead className="whitespace-normal">HSN Code</TableHead>
@@ -1240,14 +1198,15 @@ export default function CreateBillPage() {
                         <TableHead></TableHead>
                       </TableRow>
                     </TableHeader>
-                  <TableBody>
+                  <TableBody className="max-md:block">
                     {fields.map((field, index) => {
                       const item = form.watch(`items.${index}`);
                       const lineTotal = calculateLineTotal(item);
 
                       return (
-                        <TableRow key={field.id}>
-                          <TableCell>
+                        <TableRow key={field.id} className="max-md:mb-3 max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:rounded-lg max-md:border max-md:p-3">
+                          <TableCell className="max-md:col-span-2 max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                            <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">Item Name</span>
                             {availableInventory.length > 0 && (
                               <Select value={selectedInventory[index]?.id || ''} onValueChange={(value) => handleInventorySelect(index, value)}>
                                 <SelectTrigger className="mb-2"><SelectValue placeholder="Select inward item" /></SelectTrigger>
@@ -1293,7 +1252,8 @@ export default function CreateBillPage() {
                               />
                             </div>
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="max-md:col-span-2 max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                            <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">HSN Code</span>
                             <FormField
                               control={form.control}
                               name={`items.${index}.hsn_code`}
@@ -1305,22 +1265,9 @@ export default function CreateBillPage() {
                                 </FormItem>
                               )}
                             />
-                            {selectedInventory[index] && (Number(item.quantity) !== Number(selectedInventory[index].available_qty) || Number(item.unit_price) !== Number(selectedInventory[index].material_rate)) && (
-                              <div className="mt-2 space-y-2 rounded-md border p-2">
-                                <Label className="text-xs">Outward status</Label>
-                                <Select value={outwardMeta[index]?.status || 'pending'} onValueChange={(value) => updateOutwardMeta(index, 'status', value)}>
-                                  <SelectTrigger><SelectValue /></SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="pending">Pending</SelectItem>
-                                    <SelectItem value="in_process">In Process</SelectItem>
-                                    <SelectItem value="rejected">Rejected</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                                <Input value={outwardMeta[index]?.remark || ''} onChange={(event) => updateOutwardMeta(index, 'remark', event.target.value)} placeholder="Reason / remark" />
-                              </div>
-                            )}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                            <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">Qty / Weight</span>
                             <FormField
                               control={form.control}
                               name={`items.${index}.quantity`}
@@ -1339,7 +1286,8 @@ export default function CreateBillPage() {
                               )}
                             />
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                            <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">Unit</span>
                             <FormField
                               control={form.control}
                               name={`items.${index}.unit`}
@@ -1397,7 +1345,8 @@ export default function CreateBillPage() {
                               )}
                             />
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                            <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">Unit Price</span>
                             <FormField
                               control={form.control}
                               name={`items.${index}.unit_price`}
@@ -1418,7 +1367,8 @@ export default function CreateBillPage() {
                           </TableCell>
                           {form.watch('gst_type') === 'cgst_sgst' ? (
                             <>
-                              <TableCell>
+                              <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                                <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">CGST %</span>
                                 <FormField
                                   control={form.control}
                                   name={`items.${index}.cgst_rate`}
@@ -1437,7 +1387,8 @@ export default function CreateBillPage() {
                                   )}
                                 />
                               </TableCell>
-                              <TableCell>
+                              <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                                <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">SGST %</span>
                                 <FormField
                                   control={form.control}
                                   name={`items.${index}.sgst_rate`}
@@ -1458,7 +1409,8 @@ export default function CreateBillPage() {
                               </TableCell>
                             </>
                           ) : (
-                            <TableCell>
+                            <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                              <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">IGST %</span>
                               <FormField
                                 control={form.control}
                                 name={`items.${index}.igst_rate`}
@@ -1478,8 +1430,11 @@ export default function CreateBillPage() {
                               />
                             </TableCell>
                           )}
-                          <TableCell className="text-right font-medium">₹{lineTotal.toFixed(2)}</TableCell>
-                          <TableCell>
+                          <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0 max-md:text-left font-medium text-right">
+                            <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">Line Total</span>
+                            ₹{lineTotal.toFixed(2)}
+                          </TableCell>
+                          <TableCell className="max-md:flex max-md:w-auto max-md:items-end max-md:justify-end max-md:border-0 max-md:p-0">
                             {fields.length > 1 && (
                               <Button
                                 type="button"
@@ -1532,9 +1487,9 @@ export default function CreateBillPage() {
                       <span className="font-medium">₹{totals.tcsAmount.toFixed(2)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between text-lg font-bold border-t pt-2">
+                  <div className="flex justify-between gap-4 border-t pt-2 text-lg font-bold">
                     <span>Grand Total:</span>
-                    <span>₹{totals.grandTotal.toFixed(2)}</span>
+                    <span className="whitespace-nowrap tabular-nums">₹{totals.grandTotal.toFixed(2)}</span>
                   </div>
                 </div>
               </div>

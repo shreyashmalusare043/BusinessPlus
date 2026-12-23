@@ -17,7 +17,6 @@ contextBridge.exposeInMainWorld('electron', {
   // File system operations (if needed)
   openFile: () => ipcRenderer.invoke('dialog-openFile'),
   saveFile: () => ipcRenderer.invoke('dialog-saveFile'),
-  
   // App lifecycle
   onQuit: (callback) => ipcRenderer.on('app-quit', callback),
   

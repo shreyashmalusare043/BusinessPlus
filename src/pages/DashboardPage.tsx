@@ -166,10 +166,10 @@ export default function DashboardPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto w-full max-w-[1500px] space-y-6">
+      <div className="mx-auto w-full min-w-0 max-w-[1500px] space-y-6 overflow-x-clip">
         <div className="space-y-2">
           <Skeleton className="h-8 w-64" />
-          <Skeleton className="h-4 w-80" />
+          <Skeleton className="h-4 w-80 max-w-full" />
         </div>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-32 rounded-xl" />)}
@@ -188,12 +188,12 @@ export default function DashboardPage() {
   const greetingName = profile?.username || companyName || 'there';
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] space-y-6">
+    <div className="mx-auto w-full min-w-0 max-w-[1500px] space-y-6 overflow-x-clip">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+        <div className="min-w-0">
           <p className="mb-1 text-sm font-medium text-primary">Business overview</p>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Welcome back, {greetingName}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h1 className="break-words text-2xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">Welcome back, {greetingName}</h1>
+          <p className="mt-1 break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">
             Here&apos;s what&apos;s happening at {companyName} today.
           </p>
         </div>
@@ -203,7 +203,7 @@ export default function DashboardPage() {
         </Button>
       </div>
 
-      <section aria-label="Business highlights" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="Business highlights" className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
           title="Total bills"
           value={stats?.total_bills ?? 0}
@@ -235,10 +235,10 @@ export default function DashboardPage() {
         />
       </section>
 
-      <section className="grid gap-5 xl:grid-cols-3">
-        <Card className="overflow-hidden border-border/70 shadow-sm xl:col-span-2">
-          <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-2">
-            <div>
+      <section className="grid min-w-0 gap-5 xl:grid-cols-3">
+        <Card className="min-w-0 overflow-hidden border-border/70 shadow-sm xl:col-span-2">
+          <CardHeader className="flex flex-col gap-2 pb-2 sm:flex-row sm:items-start sm:justify-between sm:space-y-0">
+            <div className="min-w-0">
             <CardTitle className="text-base">Sales trend</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">Monthly sales over the last 6 months</p>
             </div>
@@ -288,7 +288,7 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card className="border-border/70 shadow-sm">
+        <Card className="min-w-0 border-border/70 shadow-sm">
           <CardHeader className="pb-2">
             <CardTitle className="text-base">Business mix</CardTitle>
             <p className="text-sm text-muted-foreground">Sales, purchases &amp; expenses · 6 months</p>
@@ -331,8 +331,8 @@ export default function DashboardPage() {
         </Card>
       </section>
 
-      <section className="grid gap-5 xl:grid-cols-3">
-        <Card className="border-border/70 shadow-sm xl:col-span-2">
+      <section className="grid min-w-0 gap-5 xl:grid-cols-3">
+        <Card className="min-w-0 border-border/70 shadow-sm xl:col-span-2">
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
             <div>
               <CardTitle className="text-base">Recent activity</CardTitle>
@@ -350,7 +350,7 @@ export default function DashboardPage() {
                 <p className="mt-1 text-sm text-muted-foreground">Create a bill or purchase order to get started.</p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="min-w-0 overflow-x-auto overscroll-x-contain">
                 <table className="w-full min-w-[620px] text-left text-sm">
                   <thead>
                     <tr className="border-b text-xs text-muted-foreground">
@@ -393,7 +393,7 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card className="border-border/70 shadow-sm">
+        <Card className="min-w-0 border-border/70 shadow-sm">
           <CardHeader>
             <CardTitle className="text-base">Quick actions</CardTitle>
             <p className="text-sm text-muted-foreground">Jump into your day-to-day work</p>
@@ -410,12 +410,12 @@ export default function DashboardPage() {
                 <span className="ml-auto rounded-full bg-amber-500/10 px-2 py-0.5 text-xs">{stats?.low_stock_items}</span>
               </Button>
             )}
-            <div className="mt-4 flex items-center justify-between rounded-lg bg-muted/60 p-3">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
+              <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
                 <Wallet className="h-4 w-4" />
                 Six-month sales
               </div>
-              <div className="text-sm font-semibold">
+              <div className="shrink-0 text-sm font-semibold">
                 {currency.format(monthlyData.reduce((sum, item) => sum + item.sales, 0))}
               </div>
             </div>
@@ -449,12 +449,12 @@ function MetricCard({
   };
 
   return (
-    <Card className={`border-border/70 shadow-sm ${emphasized ? 'border-amber-500/40' : ''}`}>
-      <CardContent className="flex items-start justify-between p-5">
-        <div>
+    <Card className={`min-w-0 border-border/70 shadow-sm ${emphasized ? 'border-amber-500/40' : ''}`}>
+    <CardContent className="flex items-start justify-between gap-3 p-4 sm:p-5">
+      <div className="min-w-0">
           <p className="text-sm font-medium text-muted-foreground">{title}</p>
-          <p className="mt-2 text-3xl font-bold tracking-tight">{value.toLocaleString('en-IN')}</p>
-          <p className="mt-1.5 text-xs text-muted-foreground">{detail}</p>
+        <p className="mt-2 break-words text-3xl font-bold tracking-tight">{value.toLocaleString('en-IN')}</p>
+        <p className="mt-1.5 break-words text-xs text-muted-foreground">{detail}</p>
         </div>
         <div className={`rounded-xl p-2.5 ${colors[color]}`}>{icon}</div>
       </CardContent>

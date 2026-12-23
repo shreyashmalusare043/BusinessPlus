@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useForm, useFieldArray } from 'react-hook-form';
+import type { ControllerRenderProps } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
+import ResponsiveCompanySelect from '@/components/common/ResponsiveCompanySelect';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
@@ -12,9 +14,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { toast } from 'sonner';
-import { createChallan, createMaterialInventoryMovement, getChallanById, getMyBillsWithItemsByCustomer, getMyCustomers, checkSubscriptionStatus, updateChallan, getAvailableMaterialInventory, getDocumentNumberSettings, getNextChallanNo, updateDocumentNumberSettings } from '@/db/api';
+import { createChallan, createMaterialInventoryMovement, getChallanById, getMyCustomers, checkSubscriptionStatus, updateChallan, getAvailableMaterialInventory, getDocumentNumberSettings, getNextChallanNo, updateDocumentNumberSettings } from '@/db/api';
 import { Loader2, Plus, Trash2, Crown } from 'lucide-react';
-import type { BillWithItems, DeliveryChallanForm, DeliveryChallanItemForm, Customer, MaterialInventoryMovement } from '@/types';
+import type { DeliveryChallanForm, DeliveryChallanItemForm, Customer, MaterialInventoryMovement } from '@/types';
 import { getNextDocumentNumber, type DocumentNumberMode } from '@/lib/documentNumbers';
 
 const purposeOptions = [
@@ -26,17 +28,52 @@ const purposeOptions = [
   { value: 'sales', label: 'For Sales' },
 ];
 
+type ItemNameField = ControllerRenderProps<DeliveryChallanForm, `items.${number}.item_name`>;
+
+function AutoResizeItemNameField({
+  field,
+  onItemChange,
+}: {
+  field: ItemNameField;
+  onItemChange: () => void;
+}) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${textarea.scrollHeight}px`;
+  }, [field.value]);
+
+  return (
+    <Textarea
+      {...field}
+      ref={(element) => {
+        textareaRef.current = element;
+        field.ref(element);
+      }}
+      rows={1}
+      placeholder="Item name"
+      className="min-h-10 resize-none overflow-hidden"
+      style={{ overflowWrap: 'anywhere' }}
+      onChange={(event) => {
+        field.onChange(event);
+        onItemChange();
+      }}
+    />
+  );
+}
+
 export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean }) {
   const [loading, setLoading] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [hasPremium, setHasPremium] = useState(false);
   const [checkingPremium, setCheckingPremium] = useState(true);
-  const [availableBills, setAvailableBills] = useState<BillWithItems[]>([]);
-  const [selectedBillItems, setSelectedBillItems] = useState<Record<number, string>>({});
-  const [availableJobOrders, setAvailableJobOrders] = useState<MaterialInventoryMovement[]>([]);
-  const [selectedJobChallanNo, setSelectedJobChallanNo] = useState('');
-  const [checkedJobOrderItems, setCheckedJobOrderItems] = useState<string[]>([]);
+  const [availableInventoryItems, setAvailableInventoryItems] = useState<MaterialInventoryMovement[]>([]);
+  const [loadingInventoryItems, setLoadingInventoryItems] = useState(false);
+  const [selectedInventoryItemIds, setSelectedInventoryItemIds] = useState<string[]>([]);
   const [outwardSourceByRow, setOutwardSourceByRow] = useState<Record<number, string>>({});
   const [challanNumberMode, setChallanNumberMode] = useState<DocumentNumberMode>('serial');
   const [challanNumber, setChallanNumber] = useState('');
@@ -45,6 +82,7 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
   const [numberSettingsBusy, setNumberSettingsBusy] = useState(false);
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
+  const inventoryRequestId = useRef(0);
 
   const form = useForm<DeliveryChallanForm>({
     defaultValues: {
@@ -164,35 +202,45 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
   };
 
   const handleCustomerSelect = (customerId: string) => {
+    if (customerId !== selectedCustomerId) {
+      const linkedRows = new Set(Object.keys(outwardSourceByRow).map(Number));
+      if (linkedRows.size > 0) {
+        const remainingItems = form.getValues('items').filter((_, index) => !linkedRows.has(index));
+        replace(remainingItems.length ? remainingItems : [{
+          item_name: '',
+          description: '',
+          hsn_code: '',
+          quantity: 1,
+          unit: 'Nos',
+        }]);
+        toast.info('Removed materials linked to the previous company. Select materials again.');
+      }
+    }
+
     setSelectedCustomerId(customerId);
-    setAvailableJobOrders([]);
-    setSelectedJobChallanNo('');
-    setCheckedJobOrderItems([]);
+    setAvailableInventoryItems([]);
+    setSelectedInventoryItemIds([]);
     setOutwardSourceByRow({});
+    const requestId = ++inventoryRequestId.current;
     const customer = customers.find((c) => c.id === customerId);
     if (customer) {
       form.setValue('party_name', customer.company_name);
       form.setValue('party_address', customer.address || '');
       form.setValue('party_gst', customer.gst_number || '');
-      getMyBillsWithItemsByCustomer(customer.company_name)
-        .then(setAvailableBills)
-        .catch((error) => {
-          console.error('Failed to load customer bills:', error);
-          toast.error('Failed to load customer bills');
-        });
+      setLoadingInventoryItems(true);
       getAvailableMaterialInventory(customer.company_name)
         .then((movements) => {
-          setAvailableJobOrders(movements.filter(
-            (movement) => typeof movement.document_number === 'string' && movement.document_number.trim().length > 0,
-          ));
-          setSelectedJobChallanNo('');
-          setCheckedJobOrderItems([]);
-          setOutwardSourceByRow({});
+          if (inventoryRequestId.current === requestId) setAvailableInventoryItems(movements);
         })
         .catch((error) => {
-          console.error('Failed to load customer job orders:', error);
-          toast.error('Failed to load job orders for this customer');
+          console.error('Failed to load company inventory:', error);
+          if (inventoryRequestId.current === requestId) toast.error('Failed to load inventory for this company');
+        })
+        .finally(() => {
+          if (inventoryRequestId.current === requestId) setLoadingInventoryItems(false);
         });
+    } else {
+      setLoadingInventoryItems(false);
     }
   };
 
@@ -204,35 +252,14 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
     });
   };
 
-  const handleBillItemSelect = (index: number, itemId: string) => {
-    const bill = availableBills.find((candidate) => candidate.bill_items.some((item) => item.id === itemId));
-    const item = bill?.bill_items.find((candidate) => candidate.id === itemId);
-    if (!bill || !item) return;
-    setSelectedBillItems((current) => ({ ...current, [index]: itemId }));
-    clearOutwardSource(index);
-    form.setValue(`items.${index}.item_name`, item.item_name);
-    form.setValue(`items.${index}.description`, item.description || '');
-    form.setValue(`items.${index}.hsn_code`, item.hsn_code || '');
-    form.setValue(`items.${index}.quantity`, Number(item.quantity));
-    form.setValue(`items.${index}.unit`, item.unit || 'Nos');
-  };
-
-  const jobChallanNumbers = [...new Set(
-    availableJobOrders
-      .map((movement) => typeof movement.document_number === 'string' ? movement.document_number.trim() : '')
-      .filter(Boolean),
-  )];
-  const selectedJobChallanItems = availableJobOrders.filter(
-    (movement) => movement.document_number?.trim() === selectedJobChallanNo,
+  const addedInventoryIds = new Set(Object.values(outwardSourceByRow));
+  const selectableInventoryItems = availableInventoryItems.filter(
+    (movement) => !addedInventoryIds.has(movement.id),
   );
-  const addedJobOrderIds = new Set(Object.values(outwardSourceByRow));
-  const selectableJobChallanItems = selectedJobChallanItems.filter(
-    (movement) => !addedJobOrderIds.has(movement.id),
-  );
-  const handleAddJobOrderItems = () => {
-    const selectedMovements = selectedJobChallanItems.filter((movement) => checkedJobOrderItems.includes(movement.id));
+  const handleAddInventoryItems = () => {
+    const selectedMovements = availableInventoryItems.filter((movement) => selectedInventoryItemIds.includes(movement.id));
     if (!selectedMovements.length) {
-      toast.error('Select at least one product from the job challan');
+      toast.error('Select at least one material from the company inventory');
       return;
     }
 
@@ -258,8 +285,8 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
 
     replace([...existingRows.map(({ item }) => item), ...newItems]);
     setOutwardSourceByRow(nextSources);
-    setCheckedJobOrderItems([]);
-    toast.success(`${newItems.length} item(s) added from challan ${selectedJobChallanNo}`);
+    setSelectedInventoryItemIds([]);
+    toast.success(`${newItems.length} material(s) added from company inventory`);
   };
 
   const onSubmit = async (data: DeliveryChallanForm) => {
@@ -274,7 +301,7 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
     }
 
     for (const [rowIndex, sourceMovementId] of Object.entries(outwardSourceByRow)) {
-      const sourceMovement = availableJobOrders.find((movement) => movement.id === sourceMovementId);
+      const sourceMovement = availableInventoryItems.find((movement) => movement.id === sourceMovementId);
       const challanItem = data.items[Number(rowIndex)];
       if (!sourceMovement || !challanItem) continue;
       if (Number(challanItem.quantity) > Number(sourceMovement.quantity)) {
@@ -285,6 +312,20 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
 
     setLoading(true);
     try {
+      if (!isEdit && Object.keys(outwardSourceByRow).length > 0) {
+        const latestInventory = await getAvailableMaterialInventory(data.party_name);
+        for (const [rowIndex, sourceMovementId] of Object.entries(outwardSourceByRow)) {
+          const currentMovement = latestInventory.find((movement) => movement.id === sourceMovementId);
+          const challanItem = data.items[Number(rowIndex)];
+          if (!currentMovement || !challanItem) {
+            throw new Error('A selected company material is no longer available. Reload the company inventory and try again.');
+          }
+          if (Number(challanItem.quantity) > Number(currentMovement.quantity)) {
+            throw new Error(`${currentMovement.item_name} has only ${currentMovement.quantity} ${currentMovement.unit} available now`);
+          }
+        }
+      }
+
       const challan = isEdit && id
         ? await updateChallan(id, data, challanNumber)
         : await createChallan(data, challanNumberMode === 'manual' ? challanNumber : undefined);
@@ -293,7 +334,7 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
           for (const [rowIndex, challanItem] of data.items.entries()) {
             const sourceMovementId = outwardSourceByRow[rowIndex];
             const sourceMovement = sourceMovementId
-              ? availableJobOrders.find((movement) => movement.id === sourceMovementId)
+              ? availableInventoryItems.find((movement) => movement.id === sourceMovementId)
               : undefined;
             if (sourceMovementId && !sourceMovement) {
               throw new Error(`The linked inventory item for ${challanItem.item_name} is no longer available`);
@@ -415,7 +456,7 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="text-2xl font-bold sm:text-3xl">Create Delivery Challan</h1>
-        <Button variant="outline" onClick={() => navigate('/delivery-challans')}>
+        <Button variant="outline" onClick={() => navigate('/delivery-challans')} className="w-full justify-center sm:w-auto">
           Cancel
         </Button>
       </div>
@@ -432,18 +473,13 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                 <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
                   Select Party (Optional)
                 </label>
-                <Select value={selectedCustomerId} onValueChange={handleCustomerSelect}>
-                  <SelectTrigger className="mt-2">
-                    <SelectValue placeholder="Select from saved customers" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {customers.map((customer) => (
-                      <SelectItem key={customer.id} value={customer.id}>
-                        {customer.company_name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <ResponsiveCompanySelect
+                  value={selectedCustomerId}
+                  onValueChange={handleCustomerSelect}
+                  options={customers.map((customer) => ({ value: customer.id, label: customer.company_name }))}
+                  placeholder="Select from saved customers"
+                  title="Select company / party"
+                />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -495,6 +531,7 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                   <Button
                     type="button"
                     variant="outline"
+                    className="w-full sm:w-auto"
                     onClick={() => void toggleChallanNumberMode()}
                     disabled={numberSettingsLoading || numberSettingsBusy}
                   >
@@ -620,12 +657,13 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
 
           <Card>
             <CardHeader>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <CardTitle>Items</CardTitle>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="w-full justify-center sm:w-auto"
                   onClick={() =>
                     append({
                       item_name: '',
@@ -645,68 +683,66 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
               <p className="rounded-md bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
                 Every item on this delivery challan is recorded as inventory outward when the challan is created.
               </p>
-              {jobChallanNumbers.length > 0 && (
-                <div className="space-y-3 rounded-md border p-4">
-                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-                    <div className="space-y-2">
-                      <Label>Job Challan No.</Label>
-                      <Select
-                        value={selectedJobChallanNo}
-                        onValueChange={(value) => {
-                          setSelectedJobChallanNo(value);
-                          setCheckedJobOrderItems([]);
-                        }}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select job challan number" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {jobChallanNumbers.map((challanNo) => (
-                            <SelectItem key={challanNo} value={challanNo}>{challanNo}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+              <div className="space-y-3 rounded-md border p-4">
+                <div>
+                  <Label className="text-base">Company Materials</Label>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Select a saved company above to load its available inventory. Selecting materials fills their details and available quantity automatically.
+                  </p>
+                </div>
+                {!selectedCustomerId ? (
+                  <p className="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">Select a company in Party Details to see its materials.</p>
+                ) : loadingInventoryItems ? (
+                  <div className="flex items-center gap-2 rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading available materials...
+                  </div>
+                ) : availableInventoryItems.length === 0 ? (
+                  <p className="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">No available material inventory is recorded for this company.</p>
+                ) : selectableInventoryItems.length === 0 ? (
+                  <p className="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">All available materials from this company are already added to this delivery challan.</p>
+                ) : (
+                  <>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {selectableInventoryItems.map((movement) => (
+                        <label key={movement.id} className="flex cursor-pointer items-start gap-3 rounded-md border bg-background p-3 transition-colors hover:bg-muted/30">
+                          <Checkbox
+                            checked={selectedInventoryItemIds.includes(movement.id)}
+                            onCheckedChange={(checked) => {
+                              setSelectedInventoryItemIds((current) => checked
+                                ? [...current, movement.id]
+                                : current.filter((id) => id !== movement.id));
+                            }}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block break-words font-medium">{movement.item_name}</span>
+                            <span className="mt-1 block text-sm text-muted-foreground">
+                              Available: {Number(movement.quantity)} {movement.unit}
+                              {movement.hsn_code ? ` · HSN: ${movement.hsn_code}` : ''}
+                            </span>
+                            {(movement.document_number || movement.item_description) && (
+                              <span className="mt-1 block break-words text-xs text-muted-foreground">
+                                {[movement.document_number, movement.item_description].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      ))}
                     </div>
                     <Button
                       type="button"
-                      onClick={handleAddJobOrderItems}
-                      disabled={checkedJobOrderItems.length === 0}
+                      onClick={handleAddInventoryItems}
+                      disabled={selectedInventoryItemIds.length === 0}
+                      className="w-full sm:w-auto"
                     >
-                      Add Selected Items ({checkedJobOrderItems.length})
+                      Add Selected Materials ({selectedInventoryItemIds.length})
                     </Button>
-                  </div>
-                  {selectedJobChallanNo && (
-                    selectableJobChallanItems.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">All available products from this challan are already in the delivery challan.</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {selectableJobChallanItems.map((movement) => (
-                          <label key={movement.id} className="flex cursor-pointer items-start gap-3 rounded-md border p-3">
-                            <Checkbox
-                              checked={checkedJobOrderItems.includes(movement.id)}
-                              onCheckedChange={(checked) => {
-                                setCheckedJobOrderItems((current) => checked
-                                  ? [...current, movement.id]
-                                  : current.filter((id) => id !== movement.id));
-                              }}
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="block font-medium">{movement.item_name}</span>
-                              <span className="text-sm text-muted-foreground">
-                                Available: {Number(movement.quantity)} {movement.unit}
-                                {movement.hsn_code ? ` · HSN: ${movement.hsn_code}` : ''}
-                              </span>
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    )
-                  )}
-                </div>
-              )}
+                  </>
+                )}
+              </div>
               <div className="overflow-x-auto">
-                <Table className="min-w-[760px]">
-                  <TableHeader>
+                <Table className="w-full min-w-0 table-fixed max-md:block md:min-w-[760px]">
+                  <TableHeader className="max-md:hidden">
                     <TableRow>
                       <TableHead className="w-[200px]">Item Name</TableHead>
                       <TableHead className="w-[250px]">Description</TableHead>
@@ -716,49 +752,30 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                       <TableHead className="w-[80px]"></TableHead>
                     </TableRow>
                   </TableHeader>
-                  <TableBody>
+                  <TableBody className="max-md:block">
                     {fields.map((field, index) => (
-                      <TableRow key={field.id}>
-                      <TableCell>
+                      <TableRow key={field.id} className="max-md:mb-3 max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:rounded-lg max-md:border max-md:p-3">
+                      <TableCell className="max-md:col-span-2 max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                        <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">Item Name</span>
                         <FormField
                           control={form.control}
                           name={`items.${index}.item_name`}
                           rules={{ required: 'Required' }}
                           render={({ field }) => (
                             <FormItem>
-                              <div className="flex items-start gap-2">
-                                <FormControl>
-                                  <Input
-                                    {...field}
-                                    placeholder="Item name"
-                                    className="min-w-0 flex-1"
-                                    onChange={(event) => {
-                                      field.onChange(event);
-                                      clearOutwardSource(index);
-                                    }}
-                                  />
-                                </FormControl>
-                                {availableBills.some((bill) => bill.bill_items.length > 0) && (
-                                  <Select value={selectedBillItems[index] || ''} onValueChange={(value) => handleBillItemSelect(index, value)}>
-                                    <SelectTrigger className="w-36 shrink-0" aria-label="Select item from bill">
-                                      <SelectValue placeholder="Bill Item" />
-                                    </SelectTrigger>
-                                    <SelectContent className="w-[360px] max-w-[calc(100vw-2rem)]">
-                                      {availableBills.flatMap((bill) => bill.bill_items.map((item) => (
-                                        <SelectItem key={item.id} value={item.id} className="max-w-[340px] truncate">
-                                          {bill.bill_no} - {item.item_name} ({Number(item.quantity)} {item.unit})
-                                        </SelectItem>
-                                      )))}
-                                    </SelectContent>
-                                  </Select>
-                                )}
-                              </div>
+                              <FormControl>
+                                <AutoResizeItemNameField
+                                  field={field}
+                                  onItemChange={() => clearOutwardSource(index)}
+                                />
+                              </FormControl>
                               <FormMessage />
                             </FormItem>
                           )}
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-md:col-span-2 max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                        <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">Description</span>
                         <FormField
                           control={form.control}
                           name={`items.${index}.description`}
@@ -779,7 +796,8 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                           )}
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                        <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">HSN / SAC</span>
                         <FormField
                           control={form.control}
                           name={`items.${index}.hsn_code`}
@@ -800,7 +818,8 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                           )}
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                        <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">Quantity</span>
                         <FormField
                           control={form.control}
                           name={`items.${index}.quantity`}
@@ -820,7 +839,8 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                           )}
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-md:block max-md:w-auto max-md:border-0 max-md:p-0">
+                        <span className="mb-1 block text-xs font-medium text-muted-foreground md:hidden">Unit</span>
                         <FormField
                           control={form.control}
                           name={`items.${index}.unit`}
@@ -841,7 +861,7 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
                           )}
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-md:flex max-md:w-auto max-md:items-end max-md:justify-end max-md:border-0 max-md:p-0">
                         {fields.length > 1 && (
                           <Button
                             type="button"
@@ -872,10 +892,10 @@ export default function CreateChallanPage({ isEdit = false }: { isEdit?: boolean
           </Card>
 
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end sm:gap-4">
-            <Button type="button" variant="outline" onClick={() => navigate('/delivery-challans')}>
+            <Button type="button" variant="outline" onClick={() => navigate('/delivery-challans')} className="w-full sm:w-auto">
               Cancel
             </Button>
-            <Button type="submit" disabled={loading || (!isEdit && numberSettingsLoading)}>
+            <Button type="submit" disabled={loading || (!isEdit && numberSettingsLoading)} className="w-full sm:w-auto">
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Create Delivery Challan
             </Button>

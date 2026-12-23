@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { toast } from 'sonner';
 
 // Bill Copy Component - Minimalist Corporate Style
-const BillCopy = ({ bill, company, copyType }: { bill: BillWithItems; company: Company; copyType: string }) => (
+export const BillCopy = ({ bill, company, copyType }: { bill: BillWithItems; company: Company; copyType: string }) => (
   <div className="bill-copy bg-white" style={{
   pageBreakAfter: copyType !== 'TRIPLICATE' ? 'always' : 'auto',
   pageBreakInside: 'avoid',
@@ -116,8 +116,8 @@ const BillCopy = ({ bill, company, copyType }: { bill: BillWithItems; company: C
       <table className="w-full table-fixed border-collapse border border-gray-300" style={{ minWidth: '100px' }}>
         <colgroup>
           <col style={{ width: '4%' }} />
-          <col style={{ width: '50%' }} />
-          <col style={{ width: '10%' }} />
+          <col style={{ width: '47%' }} />
+          <col style={{ width: '13%' }} />
           <col style={{ width: '9%' }} />
           <col style={{ width: '7%' }} />
           <col style={{ width: '10%' }} />
@@ -141,7 +141,7 @@ const BillCopy = ({ bill, company, copyType }: { bill: BillWithItems; company: C
               <tr key={item.id} className="border-b border-gray-200">
                 <td className="py-3 px-1 text-sm text-gray-600 border-r border-gray-300">{index + 1}</td>
                 <td className="py-3 px-1 text-sm font-medium text-gray-900 break-words border-r border-gray-300" style={{ overflowWrap: 'anywhere' }}>{item.item_name}</td>
-                <td className="py-3 px-1 text-sm text-center text-gray-600 break-words border-r border-gray-300" style={{ overflowWrap: 'anywhere' }}>{item.hsn_code}</td>
+                <td className="py-3 px-1 text-sm text-center text-gray-600 whitespace-nowrap border-r border-gray-300">{item.hsn_code}</td>
                 <td className="py-3 px-1 text-sm text-center text-gray-600 border-r border-gray-300">{Number(item.quantity).toFixed(3)}</td>
                 <td className="py-3 px-1 text-sm text-center text-gray-600 break-words border-r border-gray-300" style={{ overflowWrap: 'anywhere' }}>{item.unit}</td>
                 <td className="py-3 px-1 text-sm text-right text-gray-600 border-r border-gray-300">₹{item.unit_price.toFixed(2)}</td>
@@ -330,6 +330,7 @@ export default function ViewBillPage() {
 
   const handlePrint = useReactToPrint({
     contentRef: printRef,
+    documentTitle: bill ? `Bill_${bill.bill_no}` : 'Bill',
   });
 
   const handleEditBill = () => {

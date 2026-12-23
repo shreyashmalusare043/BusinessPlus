@@ -1,5 +1,5 @@
-import { ChevronDown, CircleDollarSign, Clock3, Download, FileText, Plus, Search, WalletCards, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, CircleDollarSign, Clock3, Download, Eye, FileText, Plus, Printer, WalletCards, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -15,11 +15,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/contexts/AuthContext';
-import { getAllMyBills, getBillById, getBillsByDateRange, getBillsByPaymentDateRange, getMyCompany, getMyCustomers, updateBillPaymentStatus } from '@/db/api';
+import { checkSubscriptionStatus, getAllMyBills, getBillById, getBillItemsForBills, getBillsByDateRange, getBillsByPaymentDateRange, getMyCompany, getMyCustomers, updateBillPaymentStatus } from '@/db/api';
 import { getBillDrafts } from '@/lib/billDrafts';
 import { supabase } from '@/db/supabase';
-import type { Bill, Customer } from '@/types';
+import type { Bill, BillItem, BillWithItems, Company, Customer } from '@/types';
 import { createBillPdfBase64 } from '@/lib/paymentEmail';
+import DocumentSearchInput from '@/components/common/DocumentSearchInput';
+import { BillCopy } from './ViewBillPage';
+import { Watermark } from '@/components/ui/watermark';
+import { useReactToPrint } from 'react-to-print';
 
 interface BillListFilters {
   searchQuery: string;
@@ -66,10 +70,11 @@ function getStoredBillFilters(storageKey: string): BillListFilters {
 }
 
 export default function BillListPage() {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const filterStorageKey = `businessplus:bills-filters:${user?.id || 'anonymous'}`;
   const [storedFilters] = useState(() => getStoredBillFilters(filterStorageKey));
   const [bills, setBills] = useState<Bill[]>([]);
+  const [billItems, setBillItems] = useState<BillItem[]>([]);
   const [draftCount, setDraftCount] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -84,7 +89,61 @@ export default function BillListPage() {
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState(storedFilters.searchQuery);
   const [selectedCompanies, setSelectedCompanies] = useState<string[]>(storedFilters.selectedCompanies);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [previewBill, setPreviewBill] = useState<BillWithItems | null>(null);
+  const [previewCompany, setPreviewCompany] = useState<Company | null>(null);
+  const [previewWatermark, setPreviewWatermark] = useState(false);
+  const previewPrintRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const handlePrintPreview = useReactToPrint({
+    contentRef: previewPrintRef,
+    documentTitle: previewBill ? `Bill_${previewBill.bill_no}` : 'Bill',
+    pageStyle: `
+      @page { size: A4; margin: 10mm; }
+      html, body { margin: 0 !important; padding: 0 !important; background: white !important; }
+      body * { visibility: hidden; }
+      #bill-preview-print-area, #bill-preview-print-area * { visibility: visible !important; }
+      #bill-preview-print-area { position: absolute; left: 0; top: 0; width: 100%; }
+      #bill-preview-print-area .bill-copy {
+        transform: none !important;
+        width: 210mm !important;
+        min-width: 210mm !important;
+        height: auto;
+        margin: 0 auto !important;
+        padding: 20px !important;
+        background: white !important;
+        page-break-after: auto !important;
+        break-after: auto !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+      #bill-preview-print-area .bill-copy > div:first-child {
+        flex-direction: row !important;
+        margin-bottom: 2rem !important;
+        padding-bottom: 1.5rem !important;
+      }
+      #bill-preview-print-area .bill-copy h1 { font-size: 1.875rem !important; }
+      #bill-preview-print-area .bill-copy h2 {
+        font-size: 2.25rem !important;
+        text-align: right !important;
+      }
+      #bill-preview-print-area .bill-copy .bill-logo {
+        height: 5rem !important;
+        width: 5rem !important;
+      }
+      #bill-preview-print-area .bill-copy .grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 2rem !important;
+      }
+      #bill-preview-print-area .bill-copy table { min-width: 100% !important; }
+      #bill-preview-print-area .bill-copy > div:first-child > div:last-child {
+        text-align: right !important;
+        width: auto !important;
+      }
+    `,
+  });
 
   useEffect(() => {
     loadBills();
@@ -124,8 +183,10 @@ export default function BillListPage() {
     try {
       const data = await getAllMyBills();
       setBills(data);
+      setBillItems(await getBillItemsForBills(data.map((bill) => bill.id)));
     } catch (error) {
       console.error('Failed to load bills:', error);
+      toast.error('Failed to load bill items for search');
     } finally {
       setLoading(false);
     }
@@ -141,6 +202,34 @@ export default function BillListPage() {
   };
 
   // Filter and search bills
+  const billItemsByBillId = useMemo(() => {
+    const itemsByBillId = new Map<string, BillItem[]>();
+    billItems.forEach((item) => {
+      const items = itemsByBillId.get(item.bill_id) || [];
+      items.push(item);
+      itemsByBillId.set(item.bill_id, items);
+    });
+    return itemsByBillId;
+  }, [billItems]);
+
+  const searchSuggestions = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return [];
+
+    return bills.flatMap((bill) => (billItemsByBillId.get(bill.id) || [])
+      .filter((item) =>
+        [item.item_name, item.hsn_code, item.quantity, item.unit, item.unit_price, item.line_total]
+          .some((value) => String(value ?? '').toLowerCase().includes(query)),
+      )
+      .map((item) => ({
+        id: item.id,
+        title: item.item_name,
+        detail: `Qty ${item.quantity} ${item.unit} · Price ₹${Number(item.unit_price).toFixed(2)} · ${bill.bill_no}`,
+        documentNumber: bill.bill_no,
+      })))
+      .slice(0, 8);
+  }, [billItemsByBillId, bills, searchQuery]);
+
   const filteredBills = useMemo(() => {
     let filtered = bills;
 
@@ -179,12 +268,16 @@ export default function BillListPage() {
       filtered = filtered.filter(bill =>
         bill.bill_no.toLowerCase().includes(query) ||
         bill.customer_name.toLowerCase().includes(query) ||
-        bill.grand_total.toString().includes(query)
+        bill.grand_total.toString().includes(query) ||
+        (billItemsByBillId.get(bill.id) || []).some((item) =>
+          [item.item_name, item.hsn_code, item.quantity, item.unit, item.unit_price, item.line_total]
+            .some((value) => String(value ?? '').toLowerCase().includes(query)),
+        )
       );
     }
 
     return filtered;
-  }, [bills, selectedCompanies, searchQuery, filterFromDate, filterToDate, filterPaymentStatus]);
+  }, [billItemsByBillId, bills, selectedCompanies, searchQuery, filterFromDate, filterToDate, filterPaymentStatus]);
 
   const billOverview = useMemo(() => {
     const totalBilled = bills.reduce((sum, bill) => sum + Number(bill.grand_total || 0), 0);
@@ -207,6 +300,29 @@ export default function BillListPage() {
     setFilterFromDate('');
     setFilterToDate('');
     setFilterPaymentStatus('all');
+  };
+
+  const handleOpenBillPreview = async (billId: string) => {
+    setPreviewOpen(true);
+    setPreviewLoading(true);
+    setPreviewError('');
+    setPreviewBill(null);
+    setPreviewCompany(null);
+
+    try {
+      const [fullBill, company] = await Promise.all([getBillById(billId), getMyCompany()]);
+      if (!fullBill || !company) throw new Error('Bill or company details are missing');
+      const hasPremium = profile?.role === 'admin' ? true : await checkSubscriptionStatus();
+      setPreviewBill(fullBill);
+      setPreviewCompany(company);
+      setPreviewWatermark(!hasPremium);
+    } catch (error) {
+      console.error('Failed to load mobile invoice preview:', error);
+      setPreviewError('Could not load this invoice preview. Please try again.');
+      toast.error('Could not load invoice preview');
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   const toggleCompany = (companyName: string) => {
@@ -598,44 +714,43 @@ export default function BillListPage() {
       </section>
 
       {/* Search and Filter Section */}
-      <Card>
-        <CardHeader className="px-4 py-4 sm:px-6">
-          <CardTitle className="text-lg">Find an invoice</CardTitle>
-          <CardDescription>Search, filter by customer, date range or payment status.</CardDescription>
+      <Card className="border-border/70 shadow-sm">
+        <CardHeader className="space-y-1 px-4 pb-3 pt-5 sm:px-6">
+          <CardTitle className="text-lg tracking-tight">Find an invoice</CardTitle>
+          <CardDescription>Search by invoice, customer, product, or payment status. Filter by company and date.</CardDescription>
         </CardHeader>
-        <CardContent className="px-4 sm:px-6 pb-4 sm:pb-6">
+        <CardContent className="space-y-4 px-4 pb-5 sm:px-6 sm:pb-6">
           <button
             type="button"
             onClick={() => navigate('/bills/drafts')}
-            className="mb-4 flex w-full items-center justify-between rounded-lg border bg-muted/30 p-4 text-left transition-colors hover:bg-muted/60"
+            className="group flex w-full items-center gap-3 rounded-xl border border-primary/15 bg-primary/[0.04] px-3 py-3 text-left transition-colors hover:bg-primary/[0.08] sm:px-4"
           >
-            <span>
-              <span className="block font-semibold">Bill Drafts</span>
-              <span className="text-sm text-muted-foreground">Continue an unfinished bill</span>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <FileText className="h-5 w-5" />
             </span>
-            <span className="rounded-full bg-primary px-3 py-1 text-sm font-medium text-primary-foreground">
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">Bill drafts</span>
+              <span className="block text-sm text-muted-foreground">Continue an unfinished bill</span>
+            </span>
+            <span className="rounded-full bg-primary px-3 py-1 text-sm font-semibold tabular-nums text-primary-foreground">
               {draftCount}
             </span>
           </button>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
             {/* Search Input */}
-            <div className="flex-1">
-              <Label htmlFor="search" className="text-xs sm:text-sm mb-2 block">Search Bills</Label>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="search"
-                  type="text"
-                  placeholder="Search by bill no, customer, or amount..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-10 text-sm"
-                />
-              </div>
+            <div className="min-w-0">
+              <DocumentSearchInput
+                id="search"
+                label="Search Bills"
+                placeholder="Bill, customer, product, qty, price..."
+                value={searchQuery}
+                suggestions={searchSuggestions}
+                onChange={setSearchQuery}
+              />
             </div>
 
             {/* Company Filter */}
-            <div className="flex-1">
+            <div className="min-w-0">
               <Label htmlFor="company-filter" className="text-xs sm:text-sm mb-2 block">Filter by Company</Label>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -666,7 +781,7 @@ export default function BillListPage() {
               </DropdownMenu>
             </div>
 
-            <div className="flex-1">
+            <div className="min-w-0">
               <Label htmlFor="filter-from-date" className="text-xs sm:text-sm mb-2 block">
                 {filterPaymentStatus === 'paid' ? 'Paid From Date' : 'From Date'}
               </Label>
@@ -680,7 +795,7 @@ export default function BillListPage() {
               />
             </div>
 
-            <div className="flex-1">
+            <div className="min-w-0">
               <Label htmlFor="filter-to-date" className="text-xs sm:text-sm mb-2 block">
                 {filterPaymentStatus === 'paid' ? 'Paid To Date' : 'To Date'}
               </Label>
@@ -694,7 +809,7 @@ export default function BillListPage() {
               />
             </div>
 
-            <div className="flex-1">
+            <div className="min-w-0">
               <Label htmlFor="filter-payment-status" className="text-xs sm:text-sm mb-2 block">Payment Status</Label>
               <Select value={filterPaymentStatus} onValueChange={(value) => setFilterPaymentStatus(value as typeof filterPaymentStatus)}>
                 <SelectTrigger id="filter-payment-status" className="text-sm">
@@ -710,21 +825,16 @@ export default function BillListPage() {
               </Select>
             </div>
 
-            {/* Clear Filters Button */}
-            {(searchQuery || selectedCompanies.length > 0 || filterFromDate || filterToDate || filterPaymentStatus !== 'all') && (
-              <div className="flex items-end lg:col-span-4">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleClearFilters}
-                  className="w-full sm:w-auto h-9 sm:h-10 text-xs sm:text-sm"
-                >
-                  <X className="mr-1 sm:mr-2 h-3 w-3 sm:h-4 sm:w-4" />
-                  Clear
-                </Button>
-              </div>
-            )}
           </div>
+
+          {(searchQuery || selectedCompanies.length > 0 || filterFromDate || filterToDate || filterPaymentStatus !== 'all') && (
+            <div className="flex justify-end">
+              <Button variant="outline" size="sm" onClick={handleClearFilters}>
+                <X className="mr-2 h-4 w-4" />
+                Clear filters
+              </Button>
+            </div>
+          )}
 
           {/* Results Count */}
           {(searchQuery || selectedCompanies.length > 0 || filterFromDate || filterToDate || filterPaymentStatus !== 'all') && (
@@ -769,7 +879,116 @@ export default function BillListPage() {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border">
+            <>
+              <div className="space-y-2.5 md:hidden">
+                <div className="flex items-center justify-between rounded-lg border bg-muted/30 px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">{filteredBills.length} invoices</span>
+                  <span className="font-semibold tabular-nums">
+                    {formatCurrency(filteredBills.reduce((total, bill) => total + Number(bill.grand_total || 0), 0))}
+                  </span>
+                </div>
+                {filteredBills.map((bill) => (
+                  <article key={bill.id} className="space-y-2.5 rounded-lg border bg-card p-3 shadow-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          className="break-words text-left text-sm font-semibold text-primary hover:underline"
+                          onClick={() => void handleOpenBillPreview(bill.id)}
+                        >
+                          {bill.bill_no}
+                        </button>
+                        <p className="text-[11px] text-muted-foreground">
+                          {new Date(bill.bill_date).toLocaleDateString('en-IN')}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="text-sm font-semibold tabular-nums">{formatCurrency(Number(bill.grand_total || 0))}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          GST {formatCurrency(Number(bill.total_cgst || 0) + Number(bill.total_sgst || 0) + Number(bill.total_igst || 0))}
+                        </p>
+                        {bill.payment_status === 'partially_paid' && (
+                          <p className="text-[10px] text-muted-foreground">
+                            {formatCurrency(Number(bill.amount_paid || 0))} paid · {formatCurrency(Math.max(0, Number(bill.grand_total || 0) - Number(bill.amount_paid || 0)))} due
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-2 border-t pt-2.5">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-teal-100 text-[10px] font-bold text-teal-800 dark:bg-teal-950 dark:text-teal-200">
+                        {bill.customer_name.slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="min-w-0 break-words text-xs font-medium">{bill.customer_name}</span>
+                    </div>
+                    <div className="grid gap-2 border-t pt-2.5 sm:grid-cols-2">
+                      <div className="min-w-0 space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Payment status</Label>
+                        <Select
+                          value={bill.payment_status}
+                          onValueChange={(value) => handlePaymentStatusChange(bill.id, value as 'pending' | 'paid' | 'unpaid')}
+                        >
+                          <SelectTrigger className={`h-9 w-full text-xs ${
+                            bill.payment_status === 'paid'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
+                              : bill.payment_status === 'pending'
+                                ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300'
+                                : bill.payment_status === 'partially_paid'
+                                  ? 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300'
+                                  : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300'
+                          }`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="pending">Pending</SelectItem>
+                            <SelectItem value="paid">Paid</SelectItem>
+                            <SelectItem value="unpaid">Unpaid</SelectItem>
+                            <SelectItem value="partially_paid" disabled>Partially paid · record allocations in Ledger</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Paid date</Label>
+                        {bill.payment_status === 'paid' ? (
+                          <Input
+                            type="date"
+                            value={bill.payment_confirmed_at?.slice(0, 10) || ''}
+                            onChange={(event) => handlePaymentDateChange(bill.id, event.target.value)}
+                            className="h-9 text-xs"
+                            aria-label={`Paid date for bill ${bill.bill_no}`}
+                          />
+                        ) : bill.payment_status === 'partially_paid' && bill.payment_confirmed_at ? (
+                          <p className="flex h-9 items-center text-xs text-muted-foreground">
+                            {new Date(`${bill.payment_confirmed_at.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN')}
+                          </p>
+                        ) : (
+                          <p className="flex h-9 items-center text-xs text-muted-foreground">Not paid</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 border-t pt-2 text-[11px]">
+                      <span className="text-muted-foreground">Reminder</span>
+                      <span className="font-medium">
+                        {bill.payment_reminder === 'none' ? 'None' :
+                          bill.payment_reminder === 'now' ? 'Now' :
+                            bill.payment_reminder === '7_days' ? '7 Days' :
+                              bill.payment_reminder === '30_days' ? '30 Days' :
+                                bill.payment_reminder === '45_days' ? '45 Days' :
+                                  bill.payment_reminder === '90_days' ? '90 Days' : 'None'}
+                      </span>
+                    </div>
+                    <Button
+                      variant="outline"
+                      onClick={() => void handleOpenBillPreview(bill.id)}
+                      className="h-9 w-full rounded-md text-xs"
+                    >
+                      <Eye className="mr-2 h-4 w-4" />
+                      View invoice
+                    </Button>
+                  </article>
+                ))}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-lg border md:block">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -901,10 +1120,140 @@ export default function BillListPage() {
                   </TableRow>
                 </TableBody>
               </Table>
-            </div>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent
+          showCloseButton={false}
+          className="top-auto bottom-0 flex h-[92dvh] max-h-[92dvh] w-full max-w-none translate-y-0 flex-col gap-0 overflow-hidden rounded-t-2xl rounded-b-none p-0 sm:bottom-auto sm:top-[50%] sm:h-auto sm:max-h-[90vh] sm:w-[calc(100%-2rem)] sm:max-w-3xl sm:translate-y-[-50%] sm:rounded-xl"
+        >
+          <DialogHeader className="shrink-0 border-b px-4 py-3 pr-12 text-left sm:px-6">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <DialogTitle className="text-base font-semibold sm:text-lg">Invoice preview</DialogTitle>
+                <DialogDescription className="mt-1 truncate text-xs">
+                  {previewBill ? `Bill ${previewBill.bill_no}` : 'Review the original invoice copy'}
+                </DialogDescription>
+              </div>
+              {previewBill && <Badge variant="outline" className="shrink-0 text-[10px]">ORIGINAL</Badge>}
+            </div>
+          </DialogHeader>
+
+          <div className="min-h-0 flex-1 overflow-y-auto bg-muted/40">
+            {previewLoading ? (
+              <div className="space-y-3 p-4 sm:p-6">
+                <Skeleton className="h-8 w-40" />
+                <Skeleton className="h-[50vh] w-full" />
+              </div>
+            ) : previewError ? (
+              <div className="px-4 py-12 text-center sm:px-6">
+                <p className="font-medium">Invoice preview unavailable</p>
+                <p className="mt-1 text-sm text-muted-foreground">{previewError}</p>
+              </div>
+            ) : previewBill && previewCompany ? (
+              <div className="flex min-h-full items-start justify-center p-1 sm:p-3">
+                <div
+                  id="bill-preview-print-area"
+                  ref={previewPrintRef}
+                  className="bill-preview-container w-full bg-white shadow-sm"
+                >
+                  <style>{`
+                    @media screen and (max-width: 767px) {
+                      .bill-preview-container {
+                        position: relative;
+                        overflow: hidden;
+                        width: min(100%, 360px) !important;
+                        aspect-ratio: 210 / 297;
+                        height: auto !important;
+                      }
+                      .bill-preview-container .bill-copy {
+                        position: absolute;
+                        top: 0;
+                        left: 50%;
+                        transform-origin: top center;
+                        transform: translateX(-50%) scale(0.42);
+                        width: 210mm !important;
+                        min-width: 210mm !important;
+                        flex: none;
+                        margin-bottom: 0 !important;
+                        padding: 34px 48px 24px !important;
+                      }
+                      .bill-preview-container .bill-copy * { max-width: none !important; }
+                      .bill-preview-container .bill-copy > div:first-child {
+                        flex-direction: row !important;
+                        align-items: flex-start !important;
+                        justify-content: space-between !important;
+                      }
+                      .bill-preview-container .bill-copy > div:first-child > div:last-child {
+                        text-align: right !important;
+                        width: auto !important;
+                      }
+                      .bill-preview-container .bill-copy h1 { font-size: 1.875rem !important; }
+                      .bill-preview-container .bill-copy h2 { font-size: 2.25rem !important; }
+                      .bill-preview-container .bill-copy .bill-logo {
+                        height: 5rem !important;
+                        width: 5rem !important;
+                      }
+                      .bill-preview-container .bill-copy .grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                      }
+                      .bill-preview-container .bill-copy table {
+                        width: 100% !important;
+                        font-size: 0.875rem !important;
+                      }
+                    }
+                    .bill-preview-container .bill-copy > div:first-child {
+                      flex-direction: row !important;
+                      margin-bottom: 2rem !important;
+                      padding-bottom: 1.5rem !important;
+                    }
+                    .bill-preview-container .bill-copy h1 { font-size: 1.875rem !important; }
+                    .bill-preview-container .bill-copy h2 {
+                      font-size: 2.25rem !important;
+                      text-align: right !important;
+                    }
+                    .bill-preview-container .bill-copy .bill-logo {
+                      height: 5rem !important;
+                      width: 5rem !important;
+                    }
+                    .bill-preview-container .bill-copy .grid {
+                      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                      gap: 2rem !important;
+                    }
+                    .bill-preview-container .bill-copy table { min-width: 100% !important; }
+                    .bill-preview-container .bill-copy > div:has(> div > .space-y-2) {
+                      justify-content: flex-end !important;
+                    }
+                    .bill-preview-container .bill-copy > div > div.w-full { width: 20rem !important; }
+                    .bill-preview-container .bill-copy > div:first-child > div:last-child {
+                      text-align: right !important;
+                      width: auto !important;
+                    }
+                  `}</style>
+                  <BillCopy bill={previewBill} company={previewCompany} copyType="ORIGINAL" />
+                  {previewWatermark && <Watermark type="bill" />}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {previewBill && previewCompany && !previewLoading && !previewError && (
+            <div
+              className="shrink-0 border-t bg-background p-3 sm:px-6"
+              style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}
+            >
+              <Button onClick={handlePrintPreview} className="h-11 w-full font-semibold">
+                <Printer className="mr-2 h-4 w-4" />
+                Print invoice
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
